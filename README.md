@@ -16,7 +16,12 @@
 </p>
 
 <p align="center">
-  <a href="https://x.com/yamzeight/status/2131412372879528181"><img src="assets/demo.jpg" width="640" alt="Watch the demo on X: the GoDaddy panel open on the Omarchy desktop, showing wecanplugeverything.com available at $9.19"></a>
+  <a href="https://x.com/yamzeight/status/2131412372879528181">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/post-dark.webp">
+      <img src="assets/post-light.webp" width="460" alt="The demo post on X: Made a GoDaddy plugin for Omarchy. Search, filter and track your domains from the bar.">
+    </picture>
+  </a>
 </p>
 
 ## About
