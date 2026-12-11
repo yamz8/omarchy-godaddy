@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" width="200" alt="GoDaddy's mark woven through Omarchy's mark">
+  <img src="assets/banner.png" width="240" alt="GoDaddy's mark woven through Omarchy's mark">
 </p>
 
 <h1 align="center">omarchy-godaddy</h1>
@@ -19,7 +19,7 @@
   <a href="https://x.com/yamzeight/status/2131412372879528181">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/post-dark.webp">
-      <img src="assets/post-light.webp" width="460" alt="The demo post on X: Made a GoDaddy plugin for Omarchy. Search, filter and track your domains from the bar.">
+      <img src="assets/post-light.webp" width="440" alt="The demo post on X: Made a GoDaddy plugin for Omarchy. Search, filter and track your domains from the bar.">
     </picture>
   </a>
 </p>
