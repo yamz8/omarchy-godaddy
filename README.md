@@ -1,8 +1,25 @@
 <p align="center">
-  <img src="assets/banner.png" width="320" alt="GoDaddy's mark woven through Omarchy's mark">
+  <img src="assets/banner.png" width="200" alt="GoDaddy's mark woven through Omarchy's mark">
 </p>
 
-# omarchy-godaddy
+<h1 align="center">omarchy-godaddy</h1>
+
+<p align="center">
+  Your GoDaddy domains in the Omarchy bar.<br>
+  Search what's free, compare prices, and see renewals coming. Read-only.
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="https://x.com/yamzeight/status/2131412372879528181">Watch the demo</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
+  <a href="https://x.com/yamzeight/status/2131412372879528181"><img src="assets/demo.jpg" width="640" alt="Watch the demo on X: the GoDaddy panel open on the Omarchy desktop, showing wecanplugeverything.com available at $9.19"></a>
+</p>
+
+## About
 
 `omarchy-godaddy` is an Omarchy bar plugin for a GoDaddy account. GoDaddy's
 mark sits on the bar and counts down to the next domain that needs you. Its
