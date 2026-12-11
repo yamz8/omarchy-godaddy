@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="405" height="276" viewBox="193.0 62.0 405.0 276.0">
+  <!-- Omarchy's mark in its shutdown-screen colours, untouched, with GoDaddy's
+       mark (Simple Icons path, CC0; a GoDaddy trademark) tilted across it,
+       passing over some of its lines and under others. -->
+  <defs>
+    <linearGradient id="omBands" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="15">
+      <stop offset="0" stop-color="#DAECC6"/><stop offset="0.2667" stop-color="#DAECC6"/>
+      <stop offset="0.2667" stop-color="#BBDD97"/><stop offset="0.4" stop-color="#BBDD97"/>
+      <stop offset="0.4" stop-color="#9ECE6A"/><stop offset="0.6" stop-color="#9ECE6A"/>
+      <stop offset="0.6" stop-color="#678549"/><stop offset="0.7333" stop-color="#678549"/>
+      <stop offset="0.7333" stop-color="#39482E"/><stop offset="1" stop-color="#39482E"/>
+    </linearGradient>
+    <clipPath id="under"><rect x="332.0" y="200.0" width="32.0" height="240"/></clipPath>
+    <mask id="gMask" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="400">
+      <rect width="640" height="400" fill="#fff"/><g clip-path="url(#under)"><g transform="translate(340.00 80.00) scale(16.0000)" fill="#000" stroke="#000" stroke-width="0.750" stroke-linejoin="miter"><rect x="0" y="0" width="15" height="1"/><rect x="0" y="1" width="1" height="6"/><rect x="7" y="1" width="1" height="1"/><rect x="14" y="1" width="1" height="13"/><rect x="2" y="2" width="6" height="1"/><rect x="11" y="2" width="2" height="1"/><rect x="2" y="3" width="1" height="4"/><rect x="12" y="3" width="1" height="9"/><rect x="0" y="7" width="3" height="1"/><rect x="0" y="8" width="1" height="6"/><rect x="2" y="8" width="1" height="4"/><rect x="2" y="12" width="11" height="1"/><rect x="7" y="13" width="1" height="1"/><rect x="0" y="14" width="8" height="1"/><rect x="9" y="14" width="6" height="1"/></g></g>
+    </mask>
+  </defs>
+  <g fill="url(#omBands)" shape-rendering="crispEdges"><g transform="translate(340.00 80.00) scale(16.0000)"><rect x="0" y="0" width="15" height="1"/><rect x="0" y="1" width="1" height="6"/><rect x="7" y="1" width="1" height="1"/><rect x="14" y="1" width="1" height="13"/><rect x="2" y="2" width="6" height="1"/><rect x="11" y="2" width="2" height="1"/><rect x="2" y="3" width="1" height="4"/><rect x="12" y="3" width="1" height="9"/><rect x="0" y="7" width="3" height="1"/><rect x="0" y="8" width="1" height="6"/><rect x="2" y="8" width="1" height="4"/><rect x="2" y="12" width="11" height="1"/><rect x="7" y="13" width="1" height="1"/><rect x="0" y="14" width="8" height="1"/><rect x="9" y="14" width="6" height="1"/></g></g>
+  <g fill="#1BDBDB" mask="url(#gMask)"><path transform="translate(320.80 200.00) rotate(-40.0) scale(8.3333) translate(-12 -11.9)" d="M 20.702 2.29 c -2.494 -1.554 -5.778 -1.187 -8.706 .654 C 9.076 1.104 5.79 .736 3.3 2.29 c -3.941 2.463 -4.42 8.806 -1.07 14.167 2.47 3.954 6.333 6.269 9.77 6.226 3.439 .043 7.301 -2.273 9.771 -6.226 3.347 -5.361 2.872 -11.704 -1.069 -14.167 z M 4.042 15.328 a 12.838 12.838 0 0 1 -1.546 -3.541 10.12 10.12 0 0 1 -.336 -3.338 c .15 -1.98 .956 -3.524 2.27 -4.345 1.315 -.822 3.052 -.87 4.903 -.137 .281 .113 .556 .24 .825 .382 A 15.11 15.11 0 0 0 7.5 7.54 c -2.035 3.255 -2.655 6.878 -1.945 9.765 a 13.247 13.247 0 0 1 -1.514 -1.98 z m 17.465 -3.541 a 12.866 12.866 0 0 1 -1.547 3.54 13.25 13.25 0 0 1 -1.513 1.984 c .635 -2.589 .203 -5.76 -1.353 -8.734 a .39 .39 0 0 0 -.563 -.153 l -4.852 3.032 a .397 .397 0 0 0 -.126 .546 l .712 1.139 a .395 .395 0 0 0 .547 .126 l 3.145 -1.965 c .101 .306 .203 .606 .28 .916 .296 1.086 .41 2.214 .335 3.337 -.15 1.982 -.956 3.525 -2.27 4.347 a 4.437 4.437 0 0 1 -2.25 .65 h -.101 a 4.432 4.432 0 0 1 -2.25 -.65 c -1.314 -.822 -2.121 -2.365 -2.27 -4.347 -.074 -1.123 .039 -2.251 .335 -3.337 a 13.212 13.212 0 0 1 4.05 -6.482 10.148 10.148 0 0 1 2.849 -1.765 c 1.845 -.733 3.586 -.685 4.9 .137 1.316 .822 2.122 2.365 2.271 4.345 a 10.146 10.146 0 0 1 -.33 3.334 z"/></g>
+</svg>

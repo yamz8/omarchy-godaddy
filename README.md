@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" width="320" alt="GoDaddy's mark woven through Omarchy's mark">
+</p>
+
 # omarchy-godaddy
 
 `omarchy-godaddy` is an Omarchy bar plugin for a GoDaddy account. GoDaddy's
