@@ -38,7 +38,7 @@ can change, renew, buy or delete anything in your account.
   <a href="https://x.com/yamzeight/status/2131412372879528181">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/post-dark.webp">
-      <img src="assets/post-light.webp" width="100%" alt="The demo post on X: Made a GoDaddy plugin for Omarchy. Search, filter and track your domains from the bar.">
+      <img src="assets/post-light.webp" width="600" alt="The demo post on X: Made a GoDaddy plugin for Omarchy. Search, filter and track your domains from the bar.">
     </picture>
   </a>
 </p>
