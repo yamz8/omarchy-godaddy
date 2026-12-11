@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 - 2026-12-11
 
 - SEARCH keeps its final shape while GoDaddy answers: the card shows the
   domain being checked at once, with a spinner and placeholder prices, and
