@@ -175,6 +175,21 @@ Panel {
   property bool tldsChanged: false
   readonly property bool filtersCustom: root.sortMode !== "recommended" || !root.similarNames || root.tldFilter.join(",") !== Godaddy.DEFAULT_TLDS.join(",")
 
+  // The filter's keyboard cursor, as the kit's panels keep theirs: off until
+  // an arrow key or the mouse moves it, then one highlight on one control.
+  // Sections run top to bottom; Clear only while there are endings to clear.
+  readonly property var sortModes: ["recommended", "price"]
+  property bool filterCursor: false
+  property string filterSection: "sort"
+  property int filterIndex: 0
+  readonly property var filterSections: root.tldFilter.length > 0 ? ["sort", "clear", "endings", "similar", "done"] : ["sort", "endings", "similar", "done"]
+
+  onFilterOpenChanged: {
+    root.filterCursor = false;
+    root.filterSection = "sort";
+    root.filterIndex = 0;
+  }
+
   // The sign-in, as gddy reports it, for the settings page.
   property var account: null
 
@@ -518,6 +533,119 @@ Panel {
     root.focusPage();
   }
 
+  function filterCount(section) {
+    if (section === "sort")
+      return root.sortModes.length;
+    if (section === "endings")
+      return Godaddy.TLD_CHOICES.length;
+    return 1;
+  }
+
+  function hasFilterCursor(section, index) {
+    return root.filterOpen && root.filterCursor && root.filterSection === section && root.filterIndex === index;
+  }
+
+  function setFilterCursor(section, index) {
+    root.filterSection = section;
+    root.filterIndex = index;
+    root.filterCursor = true;
+  }
+
+  // Up and Down: the line of endings above or below, nearest by position,
+  // and past the first or last line the section before or after.
+  function moveFilterLine(delta) {
+    if (!root.filterCursor) {
+      root.setFilterCursor("sort", Math.max(0, root.sortModes.indexOf(root.sortMode)));
+      return;
+    }
+    if (root.filterSection === "endings") {
+      var here = endingChips.itemAt(root.filterIndex);
+      var best = -1;
+      var bestLine = 0;
+      var bestGap = 0;
+      for (var i = 0; here && i < endingChips.count; i++) {
+        var chip = endingChips.itemAt(i);
+        var line = chip.y - here.y;
+        if (delta > 0 ? line <= 0 : line >= 0)
+          continue;
+        var gap = Math.abs(chip.x + chip.width / 2 - (here.x + here.width / 2));
+        if (best < 0 || Math.abs(line) < Math.abs(bestLine) || (line === bestLine && gap < bestGap)) {
+          best = i;
+          bestLine = line;
+          bestGap = gap;
+        }
+      }
+      if (best >= 0) {
+        root.filterIndex = best;
+        return;
+      }
+    }
+    var at = root.filterSections.indexOf(root.filterSection);
+    var next = Math.max(0, Math.min(root.filterSections.length - 1, at + delta));
+    if (next === at)
+      return;
+    var section = root.filterSections[next];
+    var index = 0;
+    if (section === "sort")
+      index = Math.max(0, root.sortModes.indexOf(root.sortMode));
+    else if (section === "endings" && delta < 0)
+      index = Godaddy.TLD_CHOICES.length - 1;
+    root.setFilterCursor(section, index);
+  }
+
+  function moveFilterItem(delta) {
+    if (!root.filterCursor) {
+      root.moveFilterLine(1);
+      return;
+    }
+    root.filterIndex = Math.max(0, Math.min(root.filterCount(root.filterSection) - 1, root.filterIndex + delta));
+  }
+
+  function pressFilter() {
+    if (!root.filterCursor)
+      return;
+    var section = root.filterSection;
+    if (section === "sort")
+      root.sortMode = root.sortModes[root.filterIndex];
+    else if (section === "clear") {
+      root.clearTlds();
+      root.setFilterCursor("endings", 0);
+    } else if (section === "endings")
+      root.toggleTld(Godaddy.TLD_CHOICES[root.filterIndex]);
+    else if (section === "similar")
+      root.similarNames = !root.similarNames;
+    else if (section === "done")
+      root.closeFilter();
+  }
+
+  function toggleFilter() {
+    if (root.page !== "list" || root.tab !== "search" || root.blocked)
+      return;
+    if (root.filterOpen)
+      root.closeFilter();
+    else
+      root.filterOpen = true;
+  }
+
+  // The filter's keys, while it is open. Enter and Esc close it as before.
+  function handleFilterKey(event) {
+    var forward = root.rtl ? Qt.Key_Left : Qt.Key_Right;
+    var backward = root.rtl ? Qt.Key_Right : Qt.Key_Left;
+    if (event.key === Qt.Key_Down)
+      root.moveFilterLine(1);
+    else if (event.key === Qt.Key_Up)
+      root.moveFilterLine(-1);
+    else if (event.key === forward)
+      root.moveFilterItem(1);
+    else if (event.key === backward)
+      root.moveFilterItem(-1);
+    else if (event.key === Qt.Key_Space)
+      root.pressFilter();
+    else
+      return false;
+    return true;
+  }
+
   function moveSelection(delta) {
     if (root.page === "settings")
       return;
@@ -608,6 +736,12 @@ Panel {
         root.close();
       return true;
     }
+    if (ctrl && event.key === Qt.Key_F) {
+      root.toggleFilter();
+      return true;
+    }
+    if (root.filterOpen && !ctrl && root.handleFilterKey(event))
+      return true;
     if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
       root.switchPanel((event.modifiers & Qt.ShiftModifier) || event.key === Qt.Key_Backtab ? -1 : 1);
       return true;
@@ -1225,7 +1359,7 @@ Panel {
           fontFamily: root.fontFamily
           horizontalPadding: 0
           verticalPadding: 0
-          onClicked: root.filterOpen ? root.closeFilter() : root.filterOpen = true
+          onClicked: root.toggleFilter()
         }
       }
 
@@ -1270,8 +1404,15 @@ Panel {
             delegate: Button {
               required property var modelData
 
+              required property int index
+
               text: modelData.label
               selected: root.sortMode === modelData.value
+              hasCursor: root.hasFilterCursor("sort", index)
+              onHovered: function (isHovered) {
+                if (isHovered)
+                  root.setFilterCursor("sort", index);
+              }
               foreground: root.foreground
               background: "transparent"
               accent: root.accent
@@ -1309,6 +1450,11 @@ Panel {
             anchors.verticalCenter: parent.verticalCenter
             visible: root.tldFilter.length > 0
             text: strings.t("filter.clear")
+            hasCursor: root.hasFilterCursor("clear", 0)
+            onHovered: function (isHovered) {
+              if (isHovered)
+                root.setFilterCursor("clear", 0);
+            }
             foreground: root.dim
             background: "transparent"
             accent: root.accent
@@ -1325,12 +1471,20 @@ Panel {
           spacing: Style.space(6)
 
           Repeater {
+            id: endingChips
+
             model: Godaddy.TLD_CHOICES
 
             delegate: Button {
               required property string modelData
+              required property int index
 
               text: "." + modelData
+              hasCursor: root.hasFilterCursor("endings", index)
+              onHovered: function (isHovered) {
+                if (isHovered)
+                  root.setFilterCursor("endings", index);
+              }
               bordered: true
               selected: root.tldFilter.indexOf(modelData) >= 0
               foreground: root.foreground
@@ -1394,6 +1548,11 @@ Panel {
             anchors.verticalCenter: parent.verticalCenter
             checked: root.similarNames
             foreground: root.foreground
+            hasCursor: root.hasFilterCursor("similar", 0)
+            onHovered: function (isHovered) {
+              if (isHovered)
+                root.setFilterCursor("similar", 0);
+            }
             onToggled: root.similarNames = !root.similarNames
           }
         }
@@ -1403,6 +1562,11 @@ Panel {
           text: strings.t("filter.done")
           bordered: true
           selected: true
+          hasCursor: root.hasFilterCursor("done", 0)
+          onHovered: function (isHovered) {
+            if (isHovered)
+              root.setFilterCursor("done", 0);
+          }
           foreground: root.foreground
           accent: root.accent
           fontFamily: root.fontFamily

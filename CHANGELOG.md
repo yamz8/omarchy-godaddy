@@ -10,6 +10,9 @@
   says "Confirming…" while the full registry check runs, instead of
   starting over as a blank search. The card turns to Taken if the registry
   disagrees with the suggestion.
+- The SEARCH filter works from the keyboard. Ctrl+F opens and closes it;
+  the arrow keys move a highlight across sort, endings, similar names and
+  Done, Space toggles the highlighted option, and Enter or Esc applies it.
 
 ## 0.2.0 - 2026-12-11
 
