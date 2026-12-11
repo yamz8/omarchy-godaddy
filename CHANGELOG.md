@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- SEARCH keeps its final shape while GoDaddy answers: the card shows the
+  domain being checked at once, with a spinner and placeholder prices, and
+  More options shows placeholder rows the size of the real ones. Results
+  fade in where the placeholders were, so the panel no longer jumps.
+- Picking a domain from More options shows its suggested price at once and
+  says "Confirming…" while the full registry check runs, instead of
+  starting over as a blank search. The card turns to Taken if the registry
+  disagrees with the suggestion.
+
 ## 0.2.0 - 2026-12-11
 
 - Redesign the panel at the size of Omarchy's own panels, 380 wide.

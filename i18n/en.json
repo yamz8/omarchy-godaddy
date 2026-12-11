@@ -41,7 +41,6 @@
 
   "section.moreEndings": "MORE ENDINGS",
   "section.moreOptions": "MORE OPTIONS",
-  "suggest.loading": "Finding other endings…",
   "suggest.none": "No other endings available",
   "suggest.noPrice": "Price on GoDaddy",
   "count.shown": "%1 of %2",
@@ -96,6 +95,7 @@
 
   "state.loading": "Asking GoDaddy…",
   "state.checking": "Checking…",
+  "state.confirming": "Confirming…",
   "state.noDomains": "No domains in this account",
   "state.noMatch": "No domain matches",
 

@@ -117,6 +117,56 @@ Panel {
   property int suggestIndex: -1
   readonly property var arranged: Godaddy.arrangeSuggestions(root.suggestions, root.seed, root.sortMode, root.similarNames, root.checkedDomain)
 
+  // While GoDaddy answers, SEARCH keeps the shape its answer will have: the
+  // domain's card with a spinner and placeholder prices, and placeholder rows
+  // for the other endings. Nothing jumps when the answer lands.
+  // Both read the search's own state rather than the process's: a process
+  // reports it is running a moment after it is asked to, which would flash
+  // the hint between the question and the placeholders.
+  readonly property bool checking: root.checkedDomain !== "" && root.availability === null && root.availErrorCode === ""
+  property bool suggestPending: false
+  // A domain picked from More options arrives with what the suggestion said
+  // (price, renewal). The card shows it at once while the full registry check
+  // confirms it: suggestions are GoDaddy's estimate, the check is the answer.
+  property var pickedHint: null
+  readonly property bool confirming: root.checking && root.pickedHint !== null && root.pickedHint.domain === root.checkedDomain
+  // The confirmed price replaces the suggested one in place, without a fade.
+  property bool priceSteady: false
+  readonly property bool suggestLoading: root.suggestPending && root.seed !== "" && root.arranged.length === 0
+  readonly property string glyphChecking: "\u{F0996}"
+  // How visible the placeholders are; it pulses only while something loads.
+  property real skeletonOpacity: 0.1
+  // The card's verdict (icon, status, price) fades in when it arrives.
+  property real verdictReveal: 1
+
+  SequentialAnimation on skeletonOpacity {
+    running: root.opened && (root.checking || root.suggestLoading) && !Style.reduceMotion
+    loops: Animation.Infinite
+
+    NumberAnimation {
+      to: 0.2
+      duration: Style.duration(650)
+      easing.type: Easing.InOutSine
+    }
+
+    NumberAnimation {
+      to: 0.1
+      duration: Style.duration(650)
+      easing.type: Easing.InOutSine
+    }
+  }
+
+  NumberAnimation {
+    id: verdictFade
+
+    target: root
+    property: "verdictReveal"
+    from: 0
+    to: 1
+    duration: Style.duration(180)
+    easing.type: Easing.OutCubic
+  }
+
   // The search filter. It outlives the panel closing, as GoDaddy's does.
   property bool filterOpen: false
   property string sortMode: "recommended"
@@ -303,10 +353,12 @@ Panel {
     root.availability = null;
     root.availErrorCode = "";
     root.checkedDomain = "";
+    root.pickedHint = null;
     root.seed = "";
     root.suggestions = [];
     root.suggestErrorCode = "";
     root.suggestIndex = -1;
+    root.suggestPending = false;
   }
 
   function clearRecordQuery() {
@@ -384,6 +436,7 @@ Panel {
     var name = Godaddy.domainFromInput(input);
     root.availability = null;
     root.availErrorMessage = "";
+    root.pickedHint = null;
     root.checkedDomain = name;
     if (name === "") {
       availRequest.cancel();
@@ -403,8 +456,10 @@ Panel {
     root.tldsChanged = false;
     if (root.seed === "") {
       suggestRequest.cancel();
+      root.suggestPending = false;
       return;
     }
+    root.suggestPending = true;
     suggestRequest.start(["suggest", root.seed].concat(root.tldFilter));
   }
 
@@ -415,11 +470,23 @@ Panel {
     root.runSuggest();
   }
 
-  // A suggestion becomes the domain checked; its list stays.
+  // A suggestion becomes the domain checked; its list stays. What the list
+  // said about it shows until the check confirms it.
   function pickSuggestion(domain) {
+    var hint = null;
+    for (var i = 0; i < root.arranged.length; i++)
+      if (root.arranged[i].domain === domain)
+        hint = root.arranged[i];
     searchField.text = domain;
     root.suggestIndex = -1;
     root.runCheck(domain);
+    if (hint !== null && root.checkedDomain === domain)
+      root.pickedHint = {
+        domain: domain,
+        price: hint.price,
+        renewal: hint.renewal,
+        currency: hint.currency
+      };
     suggestList.positionViewAtBeginning();
   }
 
@@ -664,7 +731,10 @@ Panel {
     onSettled: function (envelope) {
       var result = envelope.ok ? Godaddy.normalizeAvailability(envelope.data) : null;
       if (result) {
+        // A pick already showing its price keeps it steady as it is confirmed.
+        root.priceSteady = root.confirming && result.available && root.pickedHint.price !== null;
         root.availability = result;
+        verdictFade.restart();
         return;
       }
       root.availErrorCode = envelope.ok ? "UNREADABLE" : envelope.code;
@@ -677,8 +747,10 @@ Panel {
 
     helper: root.helperPath
     onSettled: function (envelope) {
+      root.suggestPending = false;
       if (envelope.ok) {
         root.suggestions = Godaddy.normalizeSuggestions(envelope.data);
+        suggestFade.restart();
         return;
       }
       root.suggestErrorCode = envelope.code;
@@ -1341,7 +1413,7 @@ Panel {
       // ── SEARCH: the domain asked about ───────────────────────────────
       Text {
         width: parent.width
-        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && !root.blocked && root.availability === null
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && !root.blocked && root.availability === null && !root.checking
         topPadding: Style.space(12)
         bottomPadding: Style.space(12)
         text: availRequest.busy ? strings.t("state.checking") : root.availErrorCode !== "" ? root.errorText(root.availErrorCode, root.availErrorMessage) : strings.t("search.hint")
@@ -1355,7 +1427,7 @@ Panel {
 
       CursorSurface {
         width: parent.width
-        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && root.availability !== null
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && (root.availability !== null || root.checking)
         current: root.availability !== null && root.availability.available
         bordered: true
         foreground: root.foreground
@@ -1371,14 +1443,42 @@ Panel {
           anchors.rightMargin: Style.space(14)
           spacing: Style.space(12)
 
-          Text {
-            // Your own domain is taken, but by you: a check, not a cross.
-            text: root.availability && (root.availability.available || root.checkedOwned) ? root.glyphAvailable : root.glyphTaken
-            textFormat: Text.PlainText
-            color: root.availability && root.availability.available ? root.accent : root.checkedOwned ? root.foreground : root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.display
+          // The verdict's icon, or a spinner in its place while checking.
+          Item {
             Layout.alignment: Qt.AlignVCenter
+            implicitWidth: verdictGlyph.implicitWidth
+            implicitHeight: verdictGlyph.implicitHeight
+
+            Text {
+              id: verdictGlyph
+
+              anchors.centerIn: parent
+              opacity: root.checking ? 0 : root.verdictReveal
+              // Your own domain is taken, but by you: a check, not a cross.
+              text: root.availability && (root.availability.available || root.checkedOwned) ? root.glyphAvailable : root.glyphTaken
+              textFormat: Text.PlainText
+              color: root.availability && root.availability.available ? root.accent : root.checkedOwned ? root.foreground : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.display
+            }
+
+            Text {
+              anchors.centerIn: parent
+              visible: root.checking
+              text: root.glyphChecking
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.title
+
+              RotationAnimator on rotation {
+                running: root.opened && root.checking && !Style.reduceMotion
+                from: 0
+                to: 360
+                duration: Style.duration(900)
+                loops: Animation.Infinite
+              }
+            }
           }
 
           ColumnLayout {
@@ -1387,7 +1487,8 @@ Panel {
 
             Text {
               Layout.fillWidth: true
-              text: root.availability ? root.availability.domain : ""
+              // The name shows at once: it is known before GoDaddy answers.
+              text: root.availability ? root.availability.domain : root.checkedDomain
               textFormat: Text.PlainText
               color: root.foreground
               font.family: root.fontFamily
@@ -1398,8 +1499,9 @@ Panel {
 
             Text {
               Layout.fillWidth: true
-              text: root.availability === null ? "" : root.availability.available ? strings.t("available.yes") : root.checkedOwned ? strings.t("available.yours") : strings.t("available.no")
+              text: root.confirming ? strings.t("state.confirming") : root.checking ? strings.t("state.checking") : root.availability === null ? "" : root.availability.available ? strings.t("available.yes") : root.checkedOwned ? strings.t("available.yours") : strings.t("available.no")
               textFormat: Text.PlainText
+              opacity: root.checking ? 1 : root.verdictReveal
               color: root.availability && root.availability.available ? root.accent : root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.bodySmall
@@ -1418,9 +1520,62 @@ Panel {
             }
           }
 
+          // A picked suggestion's price while the check confirms it.
+          ColumnLayout {
+            visible: root.confirming
+            spacing: Style.space(2)
+            Layout.alignment: Qt.AlignVCenter
+
+            Text {
+              Layout.alignment: Qt.AlignRight
+              text: root.pickedHint === null ? "" : root.pickedHint.price !== null ? root.money(root.pickedHint.price, root.pickedHint.currency) : strings.t("suggest.noPrice")
+              textFormat: Text.PlainText
+              color: root.pickedHint !== null && root.pickedHint.price !== null ? root.foreground : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+              font.bold: root.pickedHint !== null && root.pickedHint.price !== null
+            }
+
+            Text {
+              Layout.alignment: Qt.AlignRight
+              visible: root.pickedHint !== null && root.pickedHint.renewal !== null
+              text: root.pickedHint !== null && root.pickedHint.renewal !== null ? strings.t("available.renews").arg(Commons.I18n.formatNumber(root.pickedHint.renewal, 2)) : ""
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+          }
+
+          // Placeholders for the price and renewal while checking.
+          ColumnLayout {
+            visible: root.checking && !root.confirming
+            spacing: Style.space(6)
+            Layout.alignment: Qt.AlignVCenter
+
+            Rectangle {
+              Layout.alignment: Qt.AlignRight
+              implicitWidth: Style.space(64)
+              implicitHeight: Math.round(Style.font.body * 0.7)
+              radius: height / 2
+              color: root.foreground
+              opacity: root.skeletonOpacity
+            }
+
+            Rectangle {
+              Layout.alignment: Qt.AlignRight
+              implicitWidth: Style.space(46)
+              implicitHeight: Math.round(Style.font.caption * 0.7)
+              radius: height / 2
+              color: root.foreground
+              opacity: root.skeletonOpacity
+            }
+          }
+
           // First-year price, and what it renews at.
           ColumnLayout {
             visible: root.availability !== null && root.availability.available && root.checkedTerm !== null
+            opacity: root.priceSteady ? 1 : root.verdictReveal
             spacing: Style.space(2)
             Layout.alignment: Qt.AlignVCenter
 
@@ -1509,6 +1664,17 @@ Panel {
           policy: ScrollBar.AsNeeded
         }
 
+        NumberAnimation {
+          id: suggestFade
+
+          target: suggestList
+          property: "opacity"
+          from: 0
+          to: 1
+          duration: Style.duration(180)
+          easing.type: Easing.OutCubic
+        }
+
         delegate: CursorSurface {
           id: suggestRow
 
@@ -1577,14 +1743,130 @@ Panel {
         }
       }
 
+      // Placeholder rows while the other endings load, built from the same
+      // text sizes as the real rows and cut at the list's height, so the list
+      // lands where they were.
+      Column {
+        width: parent.width
+        height: visible ? Math.min(implicitHeight, Style.space(216)) : 0
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && root.suggestLoading
+        clip: true
+        spacing: Style.space(2)
+
+        Repeater {
+          model: 6
+
+          delegate: Item {
+            id: skeletonRow
+
+            required property int index
+
+            width: parent.width
+            implicitHeight: skeletonBody.implicitHeight + Style.space(12)
+
+            RowLayout {
+              id: skeletonBody
+
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.space(10)
+              anchors.rightMargin: Style.space(10)
+              spacing: Style.space(10)
+
+              Item {
+                Layout.fillWidth: true
+                implicitHeight: nameSize.implicitHeight
+
+                Text {
+                  id: nameSize
+
+                  text: " "
+                  textFormat: Text.PlainText
+                  color: "transparent"
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                }
+
+                Rectangle {
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: parent.width * [0.46, 0.36, 0.52, 0.32, 0.42, 0.38][skeletonRow.index]
+                  height: Math.round(nameSize.implicitHeight * 0.5)
+                  radius: height / 2
+                  color: root.foreground
+                  opacity: root.skeletonOpacity
+                }
+              }
+
+              ColumnLayout {
+                spacing: Style.space(1)
+                Layout.alignment: Qt.AlignVCenter
+
+                Item {
+                  Layout.alignment: Qt.AlignRight
+                  implicitWidth: Style.space(58)
+                  implicitHeight: priceSize.implicitHeight
+
+                  Text {
+                    id: priceSize
+
+                    text: " "
+                    textFormat: Text.PlainText
+                    color: "transparent"
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+
+                  Rectangle {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width
+                    height: Math.round(priceSize.implicitHeight * 0.5)
+                    radius: height / 2
+                    color: root.foreground
+                    opacity: root.skeletonOpacity
+                  }
+                }
+
+                Item {
+                  Layout.alignment: Qt.AlignRight
+                  implicitWidth: Style.space(44)
+                  implicitHeight: renewSize.implicitHeight
+
+                  Text {
+                    id: renewSize
+
+                    text: " "
+                    textFormat: Text.PlainText
+                    color: "transparent"
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  Rectangle {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width
+                    height: Math.round(renewSize.implicitHeight * 0.5)
+                    radius: height / 2
+                    color: root.foreground
+                    opacity: root.skeletonOpacity * 0.7
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       Text {
         width: parent.width
-        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && root.seed !== "" && root.arranged.length === 0
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && root.seed !== "" && root.arranged.length === 0 && !root.suggestLoading
         topPadding: Style.space(4)
         bottomPadding: Style.space(4)
-        text: suggestRequest.busy ? strings.t("suggest.loading") : root.suggestErrorCode !== "" ? root.errorText(root.suggestErrorCode, root.suggestErrorMessage) : strings.t("suggest.none")
+        text: root.suggestErrorCode !== "" ? root.errorText(root.suggestErrorCode, root.suggestErrorMessage) : strings.t("suggest.none")
         textFormat: Text.PlainText
-        color: root.suggestErrorCode !== "" && !suggestRequest.busy ? root.urgent : root.dim
+        color: root.suggestErrorCode !== "" ? root.urgent : root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
         horizontalAlignment: Text.AlignHCenter
@@ -1593,7 +1875,7 @@ Panel {
 
       Text {
         width: parent.width
-        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && (root.arranged.length > 0 || (root.availability !== null && root.availability.available))
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && (root.arranged.length > 0 || root.suggestLoading || (root.availability !== null && root.availability.available))
         text: strings.t("available.fees")
         textFormat: Text.PlainText
         color: root.dim
