@@ -73,6 +73,8 @@ GoDaddy.
 | Esc | Back from a domain or settings, clear the field, then close |
 | Backspace, ← | Back from a domain or settings |
 | Ctrl+R | Refresh what's shown |
+| Ctrl+F | On SEARCH: open or close the filter |
+| ↑ ↓ ← → · Space | In the filter: move between options · toggle the one highlighted |
 | Tab | Next panel on the bar |
 
 Left-click the mark for the panel. Right-click opens your GoDaddy domain
