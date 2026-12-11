@@ -19,7 +19,11 @@ command -v xdg-open >>"$FAKE_DIR/xdg"
 case "$1 $2" in
 "auth status") cat "$FAKE_DIR/status" ;;
 "pat list") cat "$FAKE_DIR/pats" ;;
-*) cat "$FAKE_DIR/answer"; exit "$(cat "$FAKE_DIR/exit" 2>/dev/null || echo 0)" ;;
+*)
+  # Real gddy reports failures on stderr; the test picks the stream.
+  if [[ -e $FAKE_DIR/to_stderr ]]; then cat "$FAKE_DIR/answer" >&2; else cat "$FAKE_DIR/answer"; fi
+  exit "$(cat "$FAKE_DIR/exit" 2>/dev/null || echo 0)"
+  ;;
 esac
 EOF
 chmod +x "$work/bin/gddy"
@@ -46,7 +50,7 @@ check() {
 reset() {
   : >"$work/calls"
   : >"$work/xdg"
-  rm -f "$work/opened" "$work/exit"
+  rm -f "$work/opened" "$work/exit" "$work/to_stderr"
   echo "$1" >"$work/status"
   echo "$no_pats" >"$work/pats"
   echo '{"data":[]}' >"$work/answer"
@@ -58,6 +62,25 @@ check "status signed in" "$(run status)" '{"data":{"signedIn":true}}'
 
 reset "$signed_out"
 check "status signed out" "$(run status)" '{"data":{"signedIn":false}}'
+
+reset '{"data":{"env":"prod","expired":false,"refreshable":true,"identity":"someone@example.com","expires_at":"2026-12-11T12:00:00Z"}}'
+out=$(run account)
+check "account names who is signed in" "$(jq -c '.data | [.signedIn, .oauth, .token, .identity, .refreshable, .expiresAt]' <<<"$out")" '[true,true,false,"someone@example.com",true,"2026-12-11T12:00:00Z"]'
+check "account opened no browser" "$([[ -e $work/opened ]] && echo opened || echo never)" never
+
+reset '{"data":{"env":"prod","expired":false,"refreshable":false,"identity":"<b>x</b>'"$(printf 'a%.0s' {1..400})"'"}}'
+check "a long identity is cut" "$(run account | jq '.data.identity | length')" 254
+
+reset "$signed_out"
+check "account when signed out" "$(run account | jq -c '.data | [.signedIn, .oauth, .identity]')" '[false,false,null]'
+
+reset "$signed_out"
+echo '{"data":{"env":"prod"}}' >"$work/pats"
+check "a token counts as signed in" "$(run account | jq -c '.data | [.signedIn, .oauth, .token]')" '[true,false,true]'
+
+reset "$signed_in"
+echo 'not json' >"$work/status"
+check "unreadable auth status reads as signed out" "$(run account | jq -c '.data | [.signedIn, .identity]')" '[false,null]'
 
 reset "$signed_out"
 out=$(run domains)
@@ -102,6 +125,46 @@ echo '{"error":{"code":"ZONE_NOT_FOUND","message":"zone not found"}}' >"$work/an
 echo 4 >"$work/exit"
 out=$(run dns example.com)
 check "gddy's error and exit status come through" "$?:$(jq -r .error.code <<<"$out")" "4:ZONE_NOT_FOUND"
+
+reset "$signed_in"
+echo '{"error":{"code":"ZONE_NOT_FOUND","message":"zone not found"},"fix":"gddy domain list"}' >"$work/answer"
+echo 4 >"$work/exit"
+touch "$work/to_stderr"
+out=$(run dns example.com 2>/dev/null)
+check "an error gddy writes to stderr comes through on stdout" "$?:$out" '4:{"error":{"code":"ZONE_NOT_FOUND","message":"zone not found"}}'
+
+reset "$signed_in"
+echo 'panic: something broke' >"$work/answer"
+echo 3 >"$work/exit"
+touch "$work/to_stderr"
+out=$(run dns example.com 2>/dev/null)
+check "stderr that isn't a JSON error is not passed on" "$?:$out" "3:"
+
+reset "$signed_in"
+run suggest OmaFarm com io >/dev/null
+check "suggest passes the name and each ending" \
+  "$(grep -c "^domain suggest omafarm --punycode --limit 30 --tlds com --tlds io --env prod" "$work/calls")" 1
+
+reset "$signed_in"
+run suggest omafarm >/dev/null
+check "suggest with no endings asks for any" "$(grep -c -- "--tlds" "$work/calls")" 0
+
+for bad in 'oma.farm' '-oma' 'a b' '$(id)' ''; do
+  reset "$signed_in"
+  out=$(run suggest "$bad" com)
+  check "suggest rejects name [$bad]" "$?:$(jq -r .error.code <<<"$out")" "12:BAD_DOMAIN"
+done
+
+for bad in 'co.uk' '--env' 'c' 'com;id' 'COM'; do
+  reset "$signed_in"
+  out=$(run suggest omafarm com "$bad")
+  check "suggest rejects ending [$bad]" "$?:$(jq -r .error.code <<<"$out")" "13:BAD_TLD"
+  check "nothing ran for ending [$bad]" "$(wc -l <"$work/calls")" 0
+done
+
+reset "$signed_in"
+out=$(run suggest omafarm $(seq -f "t%g" 1 21 | tr -d 0-9 | sed 's/^/a/;s/$/bc/'))
+check "suggest refuses more than 20 endings" "$?:$(jq -r .error.code <<<"$out")" "13:BAD_TLD"
 
 reset "$signed_in"
 head -c 5000000 /dev/zero | tr '\0' 'x' >"$work/answer"

@@ -13,6 +13,7 @@ var CLI_SETUP_URL = "https://developer.godaddy.com/docs/api-users/cli/set-up"
 var MAX_DOMAINS = 2000
 var MAX_RECORDS = 1000
 var MAX_TERMS = 10
+var MAX_SUGGESTIONS = 50
 var MAX_TEXT = 512
 var DAY_MS = 86400000
 
@@ -57,6 +58,7 @@ var ERROR_KEYS = {
   NO_GDDY: "error.noGddy",
   SIGNED_OUT: "error.signedOut",
   BAD_DOMAIN: "error.badDomain",
+  BAD_TLD: "error.badTld",
   ZONE_NOT_FOUND: "error.zoneNotFound",
   TIMEOUT: "error.timeout",
   OVERSIZED: "error.oversized",
@@ -260,6 +262,76 @@ function domainFromInput(input) {
   value = value.replace(/\.$/, "")
   if (value !== "" && value.indexOf(".") < 0) value += ".com"
   return validDomain(value) ? value : ""
+}
+
+function ownsDomain(domains, name) {
+  for (var i = 0; i < domains.length; i++) if (domains[i].domain === name) return true
+  return false
+}
+
+// The endings the search filter offers, and the ones it starts with. None
+// ticked means any ending, as clearing GoDaddy's own filter does.
+var TLD_CHOICES = ["com", "net", "org", "io", "ai", "co", "app", "dev", "xyz", "me", "info", "shop", "store", "online", "tech"]
+var DEFAULT_TLDS = ["com", "net", "org", "io", "ai", "co"]
+
+// The name part of what was typed: "omafarm" from omafarm, omafarm.io or
+// https://www.omafarm.io/about. Suggestions are seeded with it.
+function seedName(input) {
+  var domain = domainFromInput(input)
+  return domain === "" ? "" : domain.slice(0, domain.indexOf("."))
+}
+
+function validTld(tld) {
+  return typeof tld === "string" && /^([a-z]{2,24}|xn--[a-z0-9-]{1,59})$/.test(tld)
+}
+
+// gddy's suggestions: available domains with first-year and renewal prices,
+// as strings. A price can be missing (premium or unpriced endings).
+function normalizeSuggestions(data) {
+  if (!Array.isArray(data)) return []
+  var seen = {}
+  var list = []
+  for (var i = 0; i < data.length && list.length < MAX_SUGGESTIONS; i++) {
+    var item = data[i]
+    if (!item || typeof item !== "object") continue
+    var domain = text(item.domain, 253).toLowerCase()
+    if (!validDomain(domain) || seen[domain]) continue
+    seen[domain] = true
+    list.push({
+      domain: domain,
+      price: price(item.price1Year),
+      renewal: price(item.renewalPrice1Year),
+      currency: /^[A-Z]{3}$/.test(String(item.currency || "")) ? item.currency : "",
+      rank: list.length
+    })
+  }
+  return list
+}
+
+// What the results list shows. "recommended" puts the typed name's own
+// endings first, in GoDaddy's order, then similar names; "price" goes
+// cheapest first, unpriced last. similar=false keeps only the typed name's
+// endings. The domain already checked on its own is left out.
+function arrangeSuggestions(list, seed, mode, similar, exclude) {
+  var out = []
+  for (var i = 0; i < list.length; i++) {
+    var item = list[i]
+    if (item.domain === exclude) continue
+    var exact = item.domain.slice(0, item.domain.indexOf(".")) === seed
+    if (!similar && !exact) continue
+    out.push({ domain: item.domain, price: item.price, renewal: item.renewal, currency: item.currency, rank: item.rank, exact: exact })
+  }
+  out.sort(function (a, b) {
+    if (mode === "price") {
+      var ap = a.price === null ? Infinity : a.price
+      var bp = b.price === null ? Infinity : b.price
+      if (ap !== bp) return ap < bp ? -1 : 1
+    } else if (a.exact !== b.exact) {
+      return a.exact ? -1 : 1
+    }
+    return a.rank - b.rank
+  })
+  return out
 }
 
 function searchUrl(domain) {

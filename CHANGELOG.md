@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.2.0 - 2026-12-11
+
+- Redesign the panel at the size of Omarchy's own panels, 380 wide.
+- Replace the Domains, DNS and Availability tabs with two, SEARCH and MY
+  DOMAINS, drawn the way the Basecamp plugin draws its tabs. DNS is no longer
+  a tab: click a domain to open its renewal, nameservers and DNS records, and
+  Esc to go back. SEARCH says when you already own a domain.
+- Show only what is unusual on a domain row: manual renewal or DNS hosted
+  elsewhere.
+- Search lists other available endings for the name, with prices, under
+  the domain checked. A filter button at the end of the search box sorts
+  them by price and picks the endings to look through, like GoDaddy's own.
+- Replace the header's refresh and open buttons with one settings tile,
+  drawn the way the Agents panel draws its own. Settings shows the signed-in
+  account and the refresh and warning settings; its tiles open GoDaddy and
+  go back. A small sync icon beside the count on MY DOMAINS refreshes the
+  list.
+- Fix the `omarchy-shell` page commands sometimes landing on the domain list
+  when the panel was closed.
+- Open on SEARCH, the first tab. Lists of domains and DNS records start
+  with nothing picked until you use the arrows or the mouse.
+- Keep secondary text lighter than the main text in light themes too; it
+  came out darker than the values before.
+- Draw GoDaddy's mark on the bar and in the panel, in the theme's colours,
+  instead of a globe.
+- Show a domain's first-year and renewal price on its result card.
+- Fix every `gddy` error showing as "couldn't be read": `gddy` reports
+  failures on stderr, and the helper now passes them on. A domain on another
+  provider's nameservers now says its DNS is hosted elsewhere.
+
 ## 0.1.0 - 2026-12-11
 
 - Add a bar globe that counts down to the next domain needing attention: one

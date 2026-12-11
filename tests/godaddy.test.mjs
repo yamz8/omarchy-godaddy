@@ -184,6 +184,50 @@ test("text bounds strings and drops non-strings", () => {
   assert.equal(g.text("<img src=x>"), "<img src=x>", "markup is kept as text; QML shows it as PlainText")
 })
 
+test("ownsDomain matches a domain in the account exactly", () => {
+  const domains = g.normalizeDomains([{ domain: "Yamz8.com" }], NOW)
+  assert.equal(g.ownsDomain(domains, "yamz8.com"), true)
+  assert.equal(g.ownsDomain(domains, "yamz8.co"), false)
+  assert.equal(g.ownsDomain(domains, "z8.com"), false)
+})
+
+test("seedName takes the name part of what was typed", () => {
+  assert.equal(g.seedName("omafarm"), "omafarm")
+  assert.equal(g.seedName("OmaFarm.io"), "omafarm")
+  assert.equal(g.seedName("https://www.omafarm.co.uk/about"), "omafarm")
+  assert.equal(g.seedName("not a domain"), "")
+})
+
+test("validTld accepts endings and refuses anything else", () => {
+  for (const ok of ["com", "io", "online", "xn--p1ai"]) assert.ok(g.validTld(ok), ok)
+  for (const bad of ["", "c", "co.uk", "--tlds", "com;id", "COM", 7]) assert.ok(!g.validTld(bad), String(bad))
+})
+
+test("normalizeSuggestions keeps valid domains and missing prices missing", () => {
+  const list = g.normalizeSuggestions([
+    { domain: "omafarm.net", price1Year: "11.65", renewalPrice1Year: "16.99", currency: "USD" },
+    { domain: "omafarm.ai", currency: "USD" },
+    { domain: "omafarm.net" },
+    { domain: "<b>x</b>.com" },
+    null
+  ])
+  assert.deepEqual(plain(list.map((s) => [s.domain, s.price, s.renewal])), [["omafarm.net", 11.65, 16.99], ["omafarm.ai", null, null]])
+  assert.deepEqual(plain(g.normalizeSuggestions({ domain: "a.com" })), [])
+})
+
+test("arrangeSuggestions sorts, hides similar names and the checked domain", () => {
+  const list = g.normalizeSuggestions([
+    { domain: "omafarmfresh.com", price1Year: "9.19" },
+    { domain: "omafarm.io", price1Year: "29.99" },
+    { domain: "omafarm.ai" },
+    { domain: "omafarm.xyz", price1Year: "0.99" }
+  ])
+  const names = (mode, similar, exclude) => plain(g.arrangeSuggestions(list, "omafarm", mode, similar, exclude).map((s) => s.domain))
+  assert.deepEqual(names("recommended", true, ""), ["omafarm.io", "omafarm.ai", "omafarm.xyz", "omafarmfresh.com"])
+  assert.deepEqual(names("price", true, ""), ["omafarm.xyz", "omafarmfresh.com", "omafarm.io", "omafarm.ai"])
+  assert.deepEqual(names("recommended", false, "omafarm.io"), ["omafarm.ai", "omafarm.xyz"])
+})
+
 test("searchUrl encodes the domain", () => {
   assert.equal(g.searchUrl("brand.com"), "https://www.godaddy.com/domainsearch/find?domainToCheck=brand.com")
   assert.ok(!g.searchUrl("a&b=c").includes("&b="))

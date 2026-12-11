@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "yamz8.godaddy",
   "name": "GoDaddy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "yamz8",
   "license": "MIT",
   "description": "Your GoDaddy domains from the Omarchy bar: expiry countdown, DNS records and availability checks, read-only, through GoDaddy's official gddy CLI",

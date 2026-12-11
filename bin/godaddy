@@ -1,11 +1,13 @@
 #!/bin/bash
 # The only way the GoDaddy plugin talks to GoDaddy. It runs the official GoDaddy CLI
-# (gddy) for four read-only questions, and signs in when the user asks:
+# (gddy) for read-only questions, and signs in when the user asks:
 #
 #   godaddy status              is gddy installed and signed in to prod?
+#   godaddy account             who is signed in, and how
 #   godaddy domains             the account's domains, with expiry dates
 #   godaddy dns <domain>        one domain's DNS records
 #   godaddy available <domain>  can a domain be registered, and for how much
+#   godaddy suggest <name> ...  other available domains for a name
 #   godaddy login               sign in, in a terminal, when the user asks to
 #
 # Every answer is JSON on stdout. Failures the plugin must explain are
@@ -74,8 +76,21 @@ valid_domain() {
 }
 
 capped() {
-  # pipefail keeps gddy's own exit status; head -c holds the bound.
-  "$@" | head -c "$MAX_BYTES"
+  # gddy answers on stdout but reports failures on stderr, as
+  # {"error":{...},"fix":...}. A failure with nothing on stdout has its error
+  # passed through on stdout, so the panel can say what went wrong instead of
+  # "unreadable". head -c holds the bound on both.
+  local tmp rc
+  tmp=$(mktemp -d) || fail UNREADABLE "Could not make a temporary directory" 1
+  "$@" 2>"$tmp/err" | head -c "$MAX_BYTES" >"$tmp/out"
+  rc=${PIPESTATUS[0]}
+  if [[ -s $tmp/out || $rc -eq 0 ]]; then
+    cat "$tmp/out"
+  else
+    head -c 65536 "$tmp/err" | jq -ce 'select(.error | type == "object") | {error}' 2>/dev/null || true
+  fi
+  rm -rf "$tmp"
+  return "$rc"
 }
 
 command=${1:-}
@@ -86,6 +101,29 @@ status)
   else
     printf '{"data":{"signedIn":false}}\n'
   fi
+  ;;
+account)
+  # Read from gddy's own record of the sign-in; nothing here reaches GoDaddy
+  # in a way that could start a login. The identity is cut to an email's
+  # length and the expiry to a timestamp's.
+  token=false
+  [[ -n ${GDDY_PAT:-}${GDDY_PAT_PROD:-} ]] && token=true
+  pats=$(run_gddy pat list 2>/dev/null | head -c 65536)
+  jq -e '[.data | arrays // [.] | .[] | objects | select(.env == "prod")] | length > 0' \
+    <<<"$pats" >/dev/null 2>&1 && token=true
+  status=$(run_gddy auth status 2>/dev/null | head -c 65536)
+  jq -ce --argjson token "$token" '
+    ([.data | arrays // [.] | .[] | objects | select(.env == "prod")][0]) as $s
+    | ($s != null and ($s.expired == false or $s.refreshable == true)) as $oauth
+    | {data: {
+        signedIn: ($oauth or $token),
+        oauth: $oauth,
+        token: $token,
+        identity: (if $oauth and ($s.identity | type) == "string" then $s.identity[0:254] else null end),
+        refreshable: ($oauth and $s.refreshable == true),
+        expiresAt: (if $oauth and ($s.expires_at | type) == "string" then $s.expires_at[0:40] else null end)
+      }}' <<<"${status:-null}" 2>/dev/null ||
+    printf '{"data":{"signedIn":%s,"oauth":false,"token":%s,"identity":null,"refreshable":false,"expiresAt":null}}\n' "$token" "$token"
   ;;
 domains)
   signed_in || fail SIGNED_OUT "Not signed in to GoDaddy" 11
@@ -101,12 +139,28 @@ dns | available)
     capped run_gddy domain available "$domain" --punycode --check-type full
   fi
   ;;
+suggest)
+  # suggest <name> [tld...]: available domains for a name, across the given
+  # endings (any ending when none are given). A single label, and at most 20
+  # endings, each of letters only or punycode.
+  name=$(tr '[:upper:]' '[:lower:]' <<<"${2:-}")
+  [[ $name =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail BAD_DOMAIN "Not a valid domain name" 12
+  shift 2
+  (($# <= 20)) || fail BAD_TLD "Too many domain endings" 13
+  tld_args=()
+  for tld in "$@"; do
+    [[ $tld =~ ^([a-z]{2,24}|xn--[a-z0-9-]{1,59})$ ]] || fail BAD_TLD "Not a valid domain ending" 13
+    tld_args+=(--tlds "$tld")
+  done
+  signed_in || fail SIGNED_OUT "Not signed in to GoDaddy" 11
+  capped run_gddy domain suggest "$name" --punycode --limit 30 "${tld_args[@]}"
+  ;;
 login)
   # Run only from the panel's Sign in button, in a terminal the user sees:
   # here, and only here, gddy may open the browser for GoDaddy's consent page.
   exec "$gddy_bin" auth login --env prod --human
   ;;
 *)
-  fail USAGE "Usage: godaddy status|domains|dns <domain>|available <domain>|login" 2
+  fail USAGE "Usage: godaddy status|account|domains|dns <domain>|available <domain>|suggest <name> [tld...]|login" 2
   ;;
 esac

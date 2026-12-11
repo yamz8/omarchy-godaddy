@@ -1,17 +1,18 @@
 # omarchy-godaddy
 
-`omarchy-godaddy` is an Omarchy bar plugin for a GoDaddy account. A globe sits on
-the bar and counts down to the next domain that needs you. Its panel lists
-every domain by expiry, shows any domain's DNS records, and checks whether a
-name is free to register and what it costs.
+`omarchy-godaddy` is an Omarchy bar plugin for a GoDaddy account. GoDaddy's
+mark sits on the bar and counts down to the next domain that needs you. Its
+panel has two tabs: **SEARCH** checks whether a domain is free to register,
+and what it costs; **MY DOMAINS** lists every domain by expiry, and clicking
+one shows its renewal, nameservers and DNS records.
 
-It only ever reads. It runs GoDaddy's official CLI, `gddy`, for four read-only
-commands and nothing else, so nothing in the panel can change, renew, buy or
-delete anything.
+It only ever reads. It runs GoDaddy's official CLI, `gddy`, for six read-only
+commands, plus signing in when you click to, so nothing in the panel
+can change, renew, buy or delete anything in your account.
 
 ## What it shows
 
-**On the bar.** The globe turns the theme's urgent colour and shows the days
+**On the bar.** The mark turns the theme's urgent colour and shows the days
 left (`5d`, or `!` once expired) when a domain:
 
 - has expired, or
@@ -19,41 +20,62 @@ left (`5d`, or `!` once expired) when a domain:
   its own**.
 
 Domains that auto-renew stay quiet unless you turn on *Warn about domains that
-auto-renew too*. Hovering the globe names the next renewal either way.
+auto-renew too*. Hovering the mark names the next renewal either way.
 
-**Domains.** Every domain in the account, soonest to expire first, with its
-expiry date, whether it auto-renews, and whether its DNS is hosted elsewhere.
-Type to filter. Enter opens the domain's DNS records, and Ctrl+Enter copies
-its name.
+**MY DOMAINS.** Every domain in the account, soonest to expire first, with
+its expiry date and the days left, flagging any that renew manually or have
+DNS hosted elsewhere. Type to filter. Ctrl+Enter (or right-click) copies a
+name.
 
-**DNS.** One domain's records: A, AAAA, CNAME, MX, TXT, SRV, CAA, NS and SOA,
-with TTL and priority. Typing a record type (`mx`, `txt`) shows only that
-type, and anything else searches names and values. Enter copies the selected
-record's value. Esc goes back to Domains.
+**A domain.** Click a domain, or press Enter, to open it: renewal, nameservers
+and status, then its DNS records (A, AAAA, CNAME, MX, TXT, SRV, CAA, NS, SOA).
+Click a record, or press Enter, to copy its value. A zone with more than eight
+records gets a filter: typing a record type (`mx`, `txt`) shows only that
+type, and anything else searches names and values. Esc goes back.
 
-If a domain's nameservers aren't GoDaddy's, the panel says so above the
-records. GoDaddy still keeps a zone for such a domain, but nobody resolves
-from it, so those records are not the live ones.
+If a domain's nameservers aren't GoDaddy's, the page says so. GoDaddy may
+still keep a zone for it, but nobody resolves from it.
 
-**Availability.** Type a domain, or just a name for `.com`, and press Enter.
-A pasted URL works too. The answer comes from a full registry check and shows
-the price of each term with its renewal price. Prices exclude taxes and the
-ICANN fee. *Register at GoDaddy* (or Ctrl+Enter) opens GoDaddy's own search
-page in your browser, and the purchase happens there.
+**SEARCH.** The panel opens here. Type a domain, or just a name, and press Enter. A pasted URL
+works too. The panel checks that exact domain (a bare name means `.com`) with
+a full registry check, and shows its first-year and renewal price. Below it,
+*More options* lists other available domains for the same name, with their
+prices; click one, or pick it with ↑ ↓ and Enter, to check it. *Register at
+GoDaddy* (or Ctrl+Enter) opens GoDaddy's own search page in your browser, and
+the purchase happens there. A domain you already own says so, and opens to
+its page. Prices exclude taxes and the ICANN fee.
+
+The button at the end of the search box opens the filter, like GoDaddy's:
+
+- **Sort by** Recommended (the name's own endings first) or price, low to
+  high.
+- **Endings**: tick which of 15 common endings to look through. Six are on to
+  start with; with none ticked, any ending is fair game.
+- **Similar names**: off shows only the name you typed, in other endings.
+
+The filter stays as you left it until the shell restarts.
+
+**Settings.** The tile in the header corner opens it: the account you're
+signed in as, and the refresh and warning settings. Its corner tiles open
+GoDaddy and go back. It shows the identity `gddy` reports, usually your
+email, so leave it out of screenshots you share. The small sync icon beside
+the count on MY DOMAINS refreshes the list now, for after a change made on
+GoDaddy.
 
 ## Keys
 
 | Key | Does |
 |---|---|
+| Ctrl+1 / Ctrl+2 | SEARCH / MY DOMAINS |
 | ↑ ↓ | Select |
-| Enter | Domains: open DNS · DNS: copy value · Availability: check |
-| Ctrl+Enter | Domains: copy name · Availability: open GoDaddy to register |
-| Ctrl+1 / 2 / 3 | Domains / DNS / Availability |
+| Enter | Open the domain · on a domain: copy the record · on SEARCH: search, or check the picked option |
+| Ctrl+Enter | Copy the domain name · on SEARCH: register at GoDaddy |
+| Esc | Back from a domain or settings, clear the field, then close |
+| Backspace, ← | Back from a domain or settings |
 | Ctrl+R | Refresh what's shown |
 | Tab | Next panel on the bar |
-| Esc | Back from DNS, otherwise close |
 
-Left-click the globe for the panel. Right-click opens your GoDaddy domain
+Left-click the mark for the panel. Right-click opens your GoDaddy domain
 portfolio in the browser.
 
 From a keybinding or a script:
@@ -62,6 +84,9 @@ From a keybinding or a script:
 omarchy-shell yamz8.godaddy toggle
 omarchy-shell yamz8.godaddy dns example.com
 omarchy-shell yamz8.godaddy check brand.io
+omarchy-shell yamz8.godaddy search
+omarchy-shell yamz8.godaddy settings
+omarchy-shell yamz8.godaddy filters
 ```
 
 ## Requirements
@@ -107,7 +132,7 @@ Under the widget's settings in the bar editor:
 
 | Setting | Default | |
 |---|---|---|
-| Warn this many days before a domain expires | 30 | The window in which a domain lights the globe |
+| Warn this many days before a domain expires | 30 | The window in which a domain lights the mark |
 | Warn about domains that auto-renew too | off | On: every domain in the window lights it |
 | Background refresh (hours, 0 = off) | 12 | See below |
 
@@ -119,13 +144,14 @@ Under the widget's settings in the bar editor:
   asking GoDaddy again.
 - **When the panel opens:** the domain list again, if the last one is over ten
   minutes old or failed.
-- **When you ask:** a domain's DNS records, or an availability check.
+- **When you ask:** a domain's DNS records, or a search: one availability
+  check and one list of suggestions.
 
 Every call goes through `bin/godaddy`, which:
 
 - runs only `gddy auth status`, `gddy pat list`, `gddy domain list`,
-  `gddy dns list` and `gddy domain available`, always against GoDaddy's
-  production API, with a 30-second limit;
+  `gddy dns list`, `gddy domain available` and `gddy domain suggest`,
+  always against GoDaddy's production API, with a 30-second limit;
 - checks that you're signed in **before** running a data command, because a
   signed-out `gddy` starts a browser login by itself;
 - runs `gddy` with a stand-in `xdg-open` that opens nothing, so a background
@@ -150,5 +176,9 @@ Neither test contacts GoDaddy.
 
 ## Licence
 
-MIT. Not affiliated with or endorsed by GoDaddy. GoDaddy is a trademark of
+MIT. Not affiliated with or endorsed by GoDaddy. GoDaddy and its mark are trademarks of
 GoDaddy Operating Company, LLC.
+
+The mark in `GoDaddyMark.qml` is drawn from the `godaddy` path in
+[Simple Icons](https://simpleicons.org) (CC0-1.0), in the theme's colours.
+It is used only to show which service the plugin is for.

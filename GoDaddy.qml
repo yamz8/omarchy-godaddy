@@ -1,4 +1,6 @@
 import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -7,9 +9,12 @@ import qs.Ui
 import "Godaddy.js" as Godaddy
 
 // A GoDaddy account from the Omarchy bar. The icon counts down to the next
-// domain that needs attention; the panel lists every domain by expiry, shows
-// one domain's DNS records, and checks whether a name is free to register.
-// It only ever reads: every call goes through bin/godaddy, which runs four
+// domain that needs attention. The panel has two tabs, the way the Basecamp
+// plugin does: SEARCH checks whether a domain is free to register and lists
+// other endings, with a filter like GoDaddy's own; MY DOMAINS lists every
+// domain by expiry, and a domain opens to its renewal, nameservers and DNS
+// records.
+// It only ever reads: every call goes through bin/godaddy, which runs five
 // read-only commands of GoDaddy's own CLI (gddy).
 Panel {
   id: root
@@ -23,16 +28,27 @@ Panel {
   implicitWidth: barButton.implicitWidth
   implicitHeight: barButton.implicitHeight
 
-  // md-web (U+F059F), from the Nerd Font the bar draws with.
-  readonly property string icon: "\u{F059F}"
   readonly property string helperPath: decodeURIComponent(String(Qt.resolvedUrl("bin/godaddy")).replace(/^file:\/\//, ""))
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
-  readonly property color urgent: Commons.Color.urgent
-  readonly property color selectedBackground: Commons.Color.menu.selectedBackground
-  readonly property color selectedText: Commons.Color.menu.selectedText
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
+  // Secondary text: part of the way from the text colour to the panel's
+  // background. Qt.darker would do the same on a dark theme but turn dark
+  // text blacker on a light one, so the labels outweighed the values.
+  readonly property color dim: Util.mix(root.foreground, Commons.Color.popups.background, 0.42)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property int maxListHeight: Style.space(420)
+  readonly property bool rtl: Commons.I18n.rightToLeft
+
+  // The built-in menu's back arrow, at heading size; the rest are Nerd Font
+  // glyphs from the Material Design set, as the built-in panels use.
+  readonly property string glyphBack: root.rtl ? "→" : "←"
+  readonly property string glyphRefresh: "\u{F0450}"
+  readonly property string glyphOpen: "\u{F03CC}"
+  readonly property string glyphSettings: "\u{F0493}"
+  readonly property string glyphClose: "\u{F0156}"
+  readonly property string glyphFilter: "\u{F1542}"
+  readonly property string glyphAvailable: "\u{F05E1}"
+  readonly property string glyphTaken: "\u{F015A}"
 
   readonly property int warnDays: Math.max(1, Math.min(365, Math.round(Number(setting("warnDays", 30)) || 30)))
   readonly property bool alertAutoRenewing: setting("alertAutoRenewing", false) === true
@@ -51,30 +67,101 @@ Panel {
   readonly property bool missingCli: root.domainsErrorCode === "NO_GDDY"
   readonly property bool blocked: root.signedOut || root.missingCli
 
-  property string view: "domains"
+  // "search" or "mine"; and the page shown: the tab's "list", one domain's
+  // "domain" page, or "settings". Esc leaves the last two.
+  property string tab: "mine"
+  property string page: "list"
   property string query: ""
-  property int selectedIndex: 0
-  property string copiedText: ""
+  // -1 until the keyboard or the mouse picks a row.
+  property int selectedIndex: -1
+  readonly property var visibleDomains: root.blocked ? [] : Godaddy.filterDomains(root.domains, root.query)
 
-  property string dnsDomain: ""
+  property string domainName: ""
   property var records: []
+  property string recordQuery: ""
+  property int recordIndex: -1
   property string dnsErrorCode: ""
   property string dnsErrorMessage: ""
+  readonly property var visibleRecords: Godaddy.filterRecords(root.records, root.recordQuery)
+  readonly property var domainEntry: {
+    for (var i = 0; i < root.domains.length; i++)
+      if (root.domains[i].domain === root.domainName)
+        return root.domains[i];
+    return null;
+  }
+  // A domain on someone else's nameservers may have no zone at GoDaddy at
+  // all; that is expected, not an error.
+  readonly property bool dnsElsewhere: root.domainEntry !== null && !root.domainEntry.goDaddyDns
+  readonly property bool zoneElsewhere: root.dnsElsewhere && root.dnsErrorCode === "ZONE_NOT_FOUND"
 
+  // SEARCH: the exact domain asked about, and other endings for its name.
+  property string searchText: ""
   property string checkedDomain: ""
   property var availability: null
   property string availErrorCode: ""
   property string availErrorMessage: ""
-
-  readonly property var dnsEntry: {
-    for (var i = 0; i < root.domains.length; i++)
-      if (root.domains[i].domain === root.dnsDomain)
-        return root.domains[i];
-    return null;
+  readonly property bool checkedOwned: root.checkedDomain !== "" && Godaddy.ownsDomain(root.domains, root.checkedDomain)
+  readonly property var checkedTerm: {
+    if (!root.availability || root.availability.terms.length === 0)
+      return null;
+    for (var i = 0; i < root.availability.terms.length; i++)
+      if (root.availability.terms[i].period === 1)
+        return root.availability.terms[i];
+    return root.availability.terms[0];
   }
-  readonly property var visibleDomains: Godaddy.filterDomains(root.domains, root.query)
-  readonly property var visibleRecords: Godaddy.filterRecords(root.records, root.query)
-  readonly property var items: root.view === "domains" ? root.visibleDomains : root.view === "dns" ? root.visibleRecords : []
+
+  property string seed: ""
+  property var suggestions: []
+  property string suggestErrorCode: ""
+  property string suggestErrorMessage: ""
+  property int suggestIndex: -1
+  readonly property var arranged: Godaddy.arrangeSuggestions(root.suggestions, root.seed, root.sortMode, root.similarNames, root.checkedDomain)
+
+  // The search filter. It outlives the panel closing, as GoDaddy's does.
+  property bool filterOpen: false
+  property string sortMode: "recommended"
+  property bool similarNames: true
+  property var tldFilter: Godaddy.DEFAULT_TLDS.slice()
+  property bool tldsChanged: false
+  readonly property bool filtersCustom: root.sortMode !== "recommended" || !root.similarNames || root.tldFilter.join(",") !== Godaddy.DEFAULT_TLDS.join(",")
+
+  // The sign-in, as gddy reports it, for the settings page.
+  property var account: null
+
+  // What an IPC command asked for, run once the panel has opened and reset,
+  // so the reset cannot undo it.
+  property var pendingAction: null
+
+  function whenOpen(action) {
+    if (root.opened) {
+      action();
+      return;
+    }
+    root.pendingAction = action;
+    root.open();
+  }
+
+  // A short confirmation after a copy, shown in place of a subtitle.
+  property string flash: ""
+
+  // An action button pads its glyph on every side; these measure how far the
+  // ink sits inside the button, so edge buttons can be pulled out by that much
+  // and their glyphs line up with the content edge like the mark does.
+  TextMetrics {
+    id: syncMetrics
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
+    text: root.glyphRefresh
+  }
+  TextMetrics {
+    id: backMetrics
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.heading
+    text: root.glyphBack
+  }
+  function inkInset(buttonWidth, metrics) {
+    return Math.max(0, Math.round((buttonWidth - metrics.tightBoundingRect.width) / 2));
+  }
 
   Commons.Translations {
     id: strings
@@ -89,6 +176,10 @@ Panel {
     return new Date(ms).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat);
   }
 
+  function money(value, currency) {
+    return strings.t("available.price").arg(Commons.I18n.formatNumber(value, 2)).arg(currency);
+  }
+
   function daysLabel(days) {
     if (days === null)
       return strings.t("domain.noDate");
@@ -97,6 +188,17 @@ Panel {
     if (days === 0)
       return strings.t("days.today");
     return strings.tn("days.in", days).arg(Commons.I18n.formatNumber(days));
+  }
+
+  // The compact count a domain row ends with: "9d", "today", "expired".
+  function daysShort(days) {
+    if (days === null)
+      return "";
+    if (days < 0)
+      return strings.t("days.expiredShort");
+    if (days === 0)
+      return strings.t("days.today");
+    return strings.t("bar.days").arg(Commons.I18n.formatNumber(days));
   }
 
   function errorText(code, message) {
@@ -124,72 +226,280 @@ Panel {
     return entry.daysLeft < 0 ? strings.t("bar.expired") : strings.t("bar.days").arg(Commons.I18n.formatNumber(entry.daysLeft));
   }
 
+  function heroMeta() {
+    if (root.missingCli)
+      return strings.t("hero.noGddy");
+    if (root.signedOut)
+      return strings.t("hero.signedOut");
+    if (root.loadedAt === 0)
+      return strings.t("hero.loading");
+    return strings.tn("hero.meta", root.domains.length).arg(Commons.I18n.formatNumber(root.domains.length)).arg(root.timeLabel(root.loadedAt));
+  }
+
+  // What the tab row says on its trailing edge about MY DOMAINS.
+  function countLabel() {
+    if (root.domains.length === 0)
+      return "";
+    if (root.query.trim() !== "")
+      return strings.t("count.shown").arg(Commons.I18n.formatNumber(root.visibleDomains.length)).arg(Commons.I18n.formatNumber(root.domains.length));
+    if (root.summary.attention.length > 0)
+      return strings.tn("count.attention", root.summary.attention.length).arg(Commons.I18n.formatNumber(root.summary.attention.length));
+    return Commons.I18n.formatNumber(root.domains.length);
+  }
+
+  function domainMeta() {
+    var entry = root.domainEntry;
+    if (!entry || entry.expiresAt === null)
+      return strings.t("domain.noDate");
+    return strings.t("domain.expiresIn").arg(root.dateLabel(entry.expiresAt)).arg(root.daysLabel(entry.daysLeft));
+  }
+
+  // A domain row's second line: the expiry date, then only what is unusual.
+  // Auto-renew is the norm, so it goes unsaid; manual renewal and DNS hosted
+  // elsewhere are worth a word.
+  function rowDetail(entry) {
+    var parts = [entry.expiresAt !== null ? root.dateLabel(entry.expiresAt) : strings.t("domain.noDate")];
+    if (!entry.autoRenew)
+      parts.push(strings.t("domain.manual"));
+    if (!entry.goDaddyDns)
+      parts.push(strings.t("domain.dnsElsewhere"));
+    return parts.join(" · ");
+  }
+
+  function statusLabel(status) {
+    var value = String(status || "").toLowerCase().replace(/_/g, " ");
+    return value === "" ? strings.t("domain.unknown") : value.charAt(0).toUpperCase() + value.slice(1);
+  }
+
   function refreshDomains() {
     domainsRequest.start(["domains"]);
   }
 
-  function refreshView() {
-    if (root.view === "dns" && root.dnsDomain !== "")
-      root.showDns(root.dnsDomain);
-    else if (root.view === "available")
-      root.checkAvailability();
+  function refreshPage() {
+    if (root.page === "settings")
+      root.refreshDomains();
+    else if (root.tab === "search")
+      root.runSearch(root.searchText);
+    else if (root.page === "domain")
+      root.loadRecords();
     else
       root.refreshDomains();
   }
 
-  function clearQuery() {
-    root.query = "";
+  function clearField() {
     // The field owns its text once typed in; clearing only the property would
-    // leave it showing a filter that no longer applies.
-    if (searchField)
+    // leave it showing text that no longer applies.
+    if (searchField.text !== "")
       searchField.text = "";
-    root.selectedIndex = 0;
-    root.copiedText = "";
+    root.query = "";
+    root.searchText = "";
+    root.selectedIndex = -1;
+    root.suggestIndex = -1;
   }
 
-  function setView(name) {
-    if (root.view === name)
+  function clearSearch() {
+    availRequest.cancel();
+    suggestRequest.cancel();
+    root.availability = null;
+    root.availErrorCode = "";
+    root.checkedDomain = "";
+    root.seed = "";
+    root.suggestions = [];
+    root.suggestErrorCode = "";
+    root.suggestIndex = -1;
+  }
+
+  function clearRecordQuery() {
+    root.recordQuery = "";
+    if (recordField.text !== "")
+      recordField.text = "";
+    root.recordIndex = -1;
+  }
+
+  function focusPage() {
+    Qt.callLater(function () {
+      if (root.page !== "list")
+        pageKeys.forceActiveFocus();
+      else if (searchField.visible)
+        searchField.forceActiveFocus();
+      else
+        pageKeys.forceActiveFocus();
+    });
+  }
+
+  function setTab(name) {
+    if (root.tab === name && root.page === "list")
       return;
-    root.view = name;
-    root.clearQuery();
-    searchField.forceActiveFocus();
+    root.tab = name;
+    root.page = "list";
+    root.flash = "";
+    root.filterOpen = false;
+    dnsRequest.cancel();
+    root.clearField();
+    root.focusPage();
   }
 
-  function showDns(domain) {
+  function goHome() {
+    root.page = "list";
+    dnsRequest.cancel();
+    root.flash = "";
+    root.focusPage();
+  }
+
+  function openDomain(domain) {
     var name = String(domain || "").trim().toLowerCase();
     if (!Godaddy.validDomain(name))
       return;
-    root.setView("dns");
-    root.dnsDomain = name;
+    root.tab = "mine";
+    root.domainName = name;
+    root.clearRecordQuery();
+    root.flash = "";
+    root.page = "domain";
+    root.loadRecords();
+    root.focusPage();
+  }
+
+  function openSettings() {
+    root.filterOpen = false;
+    root.flash = "";
+    root.page = "settings";
+    accountRequest.start(["account"]);
+    root.focusPage();
+  }
+
+  function warnLabel() {
+    var days = strings.tn("settings.warnDays", root.warnDays).arg(Commons.I18n.formatNumber(root.warnDays));
+    return root.alertAutoRenewing ? days : strings.t("settings.manualOnly").arg(days);
+  }
+
+  function loadRecords() {
     root.records = [];
     root.dnsErrorCode = "";
     root.dnsErrorMessage = "";
-    dnsRequest.start(["dns", name]);
+    dnsRequest.start(["dns", root.domainName]);
   }
 
-  function checkAvailability() {
-    var name = Godaddy.domainFromInput(root.query);
+  // The exact domain asked about.
+  function runCheck(input) {
+    var name = Godaddy.domainFromInput(input);
     root.availability = null;
     root.availErrorMessage = "";
+    root.checkedDomain = name;
     if (name === "") {
-      root.checkedDomain = "";
-      root.availErrorCode = root.query.trim() === "" ? "" : "BAD_DOMAIN";
+      availRequest.cancel();
+      root.availErrorCode = String(input || "").trim() === "" ? "" : "BAD_DOMAIN";
       return;
     }
-    root.checkedDomain = name;
     root.availErrorCode = "";
     availRequest.start(["available", name]);
   }
 
-  function moveSelection(delta) {
-    if (root.items.length === 0)
+  // Other endings for the name, through the filter's endings.
+  function runSuggest() {
+    root.suggestions = [];
+    root.suggestErrorCode = "";
+    root.suggestErrorMessage = "";
+    root.suggestIndex = -1;
+    root.tldsChanged = false;
+    if (root.seed === "") {
+      suggestRequest.cancel();
       return;
-    root.selectedIndex = Math.max(0, Math.min(root.items.length - 1, root.selectedIndex + delta));
-    itemList.positionViewAtIndex(root.selectedIndex, ListView.Contain);
+    }
+    suggestRequest.start(["suggest", root.seed].concat(root.tldFilter));
   }
 
-  function selectedItem() {
-    return root.selectedIndex >= 0 && root.selectedIndex < root.items.length ? root.items[root.selectedIndex] : null;
+  function runSearch(input) {
+    root.filterOpen = false;
+    root.runCheck(input);
+    root.seed = Godaddy.seedName(input);
+    root.runSuggest();
+  }
+
+  // A suggestion becomes the domain checked; its list stays.
+  function pickSuggestion(domain) {
+    searchField.text = domain;
+    root.suggestIndex = -1;
+    root.runCheck(domain);
+    suggestList.positionViewAtBeginning();
+  }
+
+  function toggleTld(tld) {
+    var next = [];
+    var on = root.tldFilter.indexOf(tld) < 0;
+    for (var i = 0; i < Godaddy.TLD_CHOICES.length; i++) {
+      var choice = Godaddy.TLD_CHOICES[i];
+      if (choice === tld ? on : root.tldFilter.indexOf(choice) >= 0)
+        next.push(choice);
+    }
+    root.tldFilter = next;
+    root.tldsChanged = true;
+  }
+
+  function clearTlds() {
+    if (root.tldFilter.length === 0)
+      return;
+    root.tldFilter = [];
+    root.tldsChanged = true;
+  }
+
+  // Closing the filter applies it: new endings ask GoDaddy again; sort and
+  // similar names only rearrange what is already here.
+  function closeFilter() {
+    root.filterOpen = false;
+    if (root.tldsChanged && root.seed !== "")
+      root.runSuggest();
+    root.focusPage();
+  }
+
+  function moveSelection(delta) {
+    if (root.page === "settings")
+      return;
+    if (root.page === "domain") {
+      if (root.visibleRecords.length === 0)
+        return;
+      root.recordIndex = Math.max(0, Math.min(root.visibleRecords.length - 1, root.recordIndex + delta));
+      recordList.positionViewAtIndex(root.recordIndex, ListView.Contain);
+      return;
+    }
+    if (root.tab === "search") {
+      if (root.filterOpen || root.arranged.length === 0)
+        return;
+      root.suggestIndex = Math.max(-1, Math.min(root.arranged.length - 1, root.suggestIndex + delta));
+      if (root.suggestIndex >= 0)
+        suggestList.positionViewAtIndex(root.suggestIndex, ListView.Contain);
+      return;
+    }
+    if (root.visibleDomains.length === 0)
+      return;
+    root.selectedIndex = Math.max(0, Math.min(root.visibleDomains.length - 1, root.selectedIndex + delta));
+    domainList.positionViewAtIndex(root.selectedIndex, ListView.Contain);
+  }
+
+  function activate(withControl) {
+    if (root.page === "settings")
+      return;
+    if (root.tab === "search") {
+      if (root.filterOpen)
+        root.closeFilter();
+      else if (withControl && root.availability && root.availability.available)
+        root.openUrl(Godaddy.searchUrl(root.availability.domain));
+      else if (root.suggestIndex >= 0 && root.suggestIndex < root.arranged.length)
+        root.pickSuggestion(root.arranged[root.suggestIndex].domain);
+      else
+        root.runSearch(root.searchText);
+    } else if (root.page === "domain") {
+      if (withControl)
+        root.copy(root.domainName);
+      else if (root.recordIndex >= 0 && root.recordIndex < root.visibleRecords.length)
+        root.copy(root.visibleRecords[root.recordIndex].data);
+    } else if (root.visibleDomains.length > 0 && (root.selectedIndex >= 0 || root.query.trim() !== "")) {
+      // With nothing picked, Enter on a filter opens its first match.
+      var name = root.visibleDomains[Math.max(0, root.selectedIndex)].domain;
+      if (withControl)
+        root.copy(name);
+      else
+        root.openDomain(name);
+    }
   }
 
   // The value goes to wl-copy as its own argument after --, never through a
@@ -198,28 +508,8 @@ Panel {
     if (value === "")
       return;
     Quickshell.execDetached(["wl-copy", "--", value]);
-    root.copiedText = value;
-  }
-
-  function activate(withControl) {
-    var item = root.selectedItem();
-    if (root.view === "available") {
-      if (withControl && root.availability && root.availability.domain !== "")
-        root.openUrl(Godaddy.searchUrl(root.availability.domain));
-      else
-        root.checkAvailability();
-      return;
-    }
-    if (!item)
-      return;
-    if (root.view === "domains") {
-      if (withControl)
-        root.copy(item.domain);
-      else
-        root.showDns(item.domain);
-    } else {
-      root.copy(item.data);
-    }
+    root.flash = strings.t("copied").arg(value);
+    flashTimer.restart();
   }
 
   function openUrl(url) {
@@ -234,11 +524,19 @@ Panel {
     root.close();
   }
 
-  function handleKey(event) {
+  // Keys shared by every page. The fields hand their keys here first;
+  // anything not listed falls through to the field as typing.
+  function handleKey(event, inField) {
     var ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
     if (event.key === Qt.Key_Escape) {
-      if (root.view === "dns")
-        root.setView("domains");
+      if (root.filterOpen)
+        root.closeFilter();
+      else if (root.page === "domain" && root.recordQuery !== "")
+        root.clearRecordQuery();
+      else if (root.page !== "list")
+        root.goHome();
+      else if (searchField.text !== "")
+        root.clearField();
       else
         root.close();
       return true;
@@ -248,19 +546,15 @@ Panel {
       return true;
     }
     if (ctrl && event.key === Qt.Key_1) {
-      root.setView("domains");
+      root.setTab("search");
       return true;
     }
     if (ctrl && event.key === Qt.Key_2) {
-      root.setView("dns");
-      return true;
-    }
-    if (ctrl && event.key === Qt.Key_3) {
-      root.setView("available");
+      root.setTab("mine");
       return true;
     }
     if (ctrl && event.key === Qt.Key_R) {
-      root.refreshView();
+      root.refreshPage();
       return true;
     }
     if (event.key === Qt.Key_Down) {
@@ -275,6 +569,19 @@ Panel {
       root.activate(ctrl);
       return true;
     }
+    if (!inField && root.page !== "list") {
+      var back = root.rtl ? Qt.Key_Right : Qt.Key_Left;
+      if (event.key === Qt.Key_Backspace || event.key === back) {
+        root.goHome();
+        return true;
+      }
+      // Typing on a domain's page filters its records.
+      if (root.page === "domain" && recordField.visible && event.text !== "" && event.text.trim() !== "" && !ctrl) {
+        recordField.forceActiveFocus();
+        recordField.text = recordField.text + event.text;
+        return true;
+      }
+    }
     return false;
   }
 
@@ -282,19 +589,35 @@ Panel {
     if (!root.opened) {
       dnsRequest.cancel();
       availRequest.cancel();
+      suggestRequest.cancel();
       return;
     }
     root.nowMs = Date.now();
-    root.clearQuery();
-    root.view = "domains";
+    root.tab = "search";
+    root.page = "list";
+    root.flash = "";
+    root.filterOpen = false;
+    root.clearSearch();
+    root.clearField();
+    domainList.positionViewAtBeginning();
     // The list is fetched again when the panel opens on a stale or failed
     // one, so signing in or installing gddy shows up on the next open.
     if (root.loadedAt === 0 || root.domainsErrorCode !== "" || Date.now() - root.loadedAt > 10 * 60 * 1000)
       root.refreshDomains();
-    Qt.callLater(function () {
-      searchField.forceActiveFocus();
-    });
+    root.focusPage();
+    if (root.pendingAction) {
+      var action = root.pendingAction;
+      root.pendingAction = null;
+      action();
+    }
   }
+
+  onVisibleDomainsChanged: if (root.selectedIndex >= root.visibleDomains.length)
+    root.selectedIndex = root.visibleDomains.length - 1
+  onVisibleRecordsChanged: if (root.recordIndex >= root.visibleRecords.length)
+    root.recordIndex = root.visibleRecords.length - 1
+  onArrangedChanged: if (root.suggestIndex >= root.arranged.length)
+    root.suggestIndex = root.arranged.length - 1
 
   GddyRequest {
     id: domainsRequest
@@ -349,6 +672,37 @@ Panel {
     }
   }
 
+  GddyRequest {
+    id: suggestRequest
+
+    helper: root.helperPath
+    onSettled: function (envelope) {
+      if (envelope.ok) {
+        root.suggestions = Godaddy.normalizeSuggestions(envelope.data);
+        return;
+      }
+      root.suggestErrorCode = envelope.code;
+      root.suggestErrorMessage = envelope.message;
+    }
+  }
+
+  GddyRequest {
+    id: accountRequest
+
+    helper: root.helperPath
+    onSettled: function (envelope) {
+      var a = envelope.ok && envelope.data && typeof envelope.data === "object" ? envelope.data : null;
+      root.account = a ? {
+        signedIn: a.signedIn === true,
+        oauth: a.oauth === true,
+        token: a.token === true,
+        identity: typeof a.identity === "string" ? a.identity.slice(0, 254) : "",
+        refreshable: a.refreshable === true,
+        expiresAt: typeof a.expiresAt === "string" ? a.expiresAt.slice(0, 40) : ""
+      } : null;
+    }
+  }
+
   // The background refresh, and the only thing that reaches GoDaddy without
   // the panel open: one domain list every refreshHours. 0 turns it off.
   Timer {
@@ -366,6 +720,12 @@ Panel {
     running: root.rawDomains.length > 0
     repeat: true
     onTriggered: root.nowMs = Date.now()
+  }
+
+  Timer {
+    id: flashTimer
+    interval: 2200
+    onTriggered: root.flash = ""
   }
 
   IpcHandler {
@@ -390,19 +750,39 @@ Panel {
     function dns(domain: string): string {
       if (!Godaddy.validDomain(String(domain || "").trim().toLowerCase()))
         return "not a domain";
-      root.open();
-      Qt.callLater(function () {
-        root.showDns(domain);
+      root.whenOpen(function () {
+        root.openDomain(domain);
       });
       return "ok";
     }
     //   omarchy-shell yamz8.godaddy check brand.com
     function check(domain: string): string {
-      root.open();
-      Qt.callLater(function () {
-        root.setView("available");
-        searchField.text = String(domain || "").trim();
-        root.checkAvailability();
+      if (Godaddy.domainFromInput(domain) === "")
+        return "not a domain";
+      root.whenOpen(function () {
+        root.setTab("search");
+        searchField.text = String(domain).trim();
+        root.runSearch(domain);
+      });
+      return "ok";
+    }
+    //   omarchy-shell yamz8.godaddy settings
+    function settings(): void {
+      root.whenOpen(function () {
+        root.openSettings();
+      });
+    }
+    //   omarchy-shell yamz8.godaddy search
+    function search(): void {
+      root.whenOpen(function () {
+        root.setTab("search");
+      });
+    }
+    //   omarchy-shell yamz8.godaddy filters
+    function filters(): string {
+      root.whenOpen(function () {
+        root.setTab("search");
+        root.filterOpen = true;
       });
       return "ok";
     }
@@ -413,10 +793,19 @@ Panel {
 
     anchors.fill: parent
     bar: root.bar
-    text: root.icon
     active: root.summary.attention.length > 0
     labelText: root.barLabel()
     tooltipText: root.tooltip()
+    iconComponent: Component {
+      Item {
+        GoDaddyMark {
+          anchors.centerIn: parent
+          size: Style.bar.iconCanvas
+          color: barButton.active ? root.urgent : root.foreground
+          opacity: root.blocked ? 0.45 : 1
+        }
+      }
+    }
     onPressed: function (mouseButton) {
       if (mouseButton === Qt.RightButton)
         root.openUrl(Godaddy.PORTFOLIO_URL);
@@ -432,9 +821,20 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: searchField
-    contentWidth: popout.fittedContentWidth(Style.space(680))
-    contentHeight: popout.fittedContentHeight(content.implicitHeight, Style.space(820))
+    focusTarget: root.page !== "list" || root.blocked ? pageKeys : searchField
+    contentWidth: popout.fittedContentWidth(Style.space(380))
+    contentHeight: popout.fittedContentHeight(content.implicitHeight, Style.space(560))
+
+    // Holds keyboard focus where there is no field to type into.
+    Item {
+      id: pageKeys
+
+      Keys.priority: Keys.BeforeItem
+      Keys.onPressed: function (event) {
+        if (root.handleKey(event, false))
+          event.accepted = true;
+      }
+    }
 
     Column {
       id: content
@@ -442,434 +842,169 @@ Panel {
       width: parent.width
       spacing: Style.space(12)
 
+      // ── Header: the account, or settings ─────────────────────────────
+      // The corner tiles are Omarchy's HeroButton, as on the Agents panel:
+      // settings on the list; on settings, the settings tile turns into the
+      // way back, the way the Agents + turns into a cross. The meta stays the
+      // same on both, so the header does not jump.
       PanelHero {
         width: parent.width
-        title: strings.t("hero.title")
-        meta: root.missingCli ? strings.t("hero.noGddy") : root.signedOut ? strings.t("hero.signedOut") : root.loadedAt === 0 ? strings.t("hero.loading") : strings.tn("hero.meta", root.domains.length).arg(Commons.I18n.formatNumber(root.domains.length)).arg(root.timeLabel(root.loadedAt))
+        visible: root.page !== "domain"
+        title: root.page === "settings" ? strings.t("settings.title") : strings.t("hero.title")
+        meta: root.heroMeta()
         foreground: root.foreground
         fontFamily: root.fontFamily
 
+        // The mark fills its box where a font glyph leaves room around it, and
+        // its ink sits low in the box: drawn a little smaller and lifted, it
+        // matches the built-in panels' hero glyphs against the title.
         iconComponent: Component {
-          Text {
-            text: root.icon
-            textFormat: Text.PlainText
-            color: root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.display
+          Item {
+            implicitWidth: Style.font.display
+            implicitHeight: Style.font.display
+
+            GoDaddyMark {
+              anchors.centerIn: parent
+              anchors.verticalCenterOffset: -Style.space(2)
+              size: Math.round(Style.font.display * 0.9)
+              color: root.foreground
+            }
           }
         }
 
         trailingControl: Component {
           Row {
-            spacing: Style.spacing.sm
+            spacing: Style.space(6)
 
-            Button {
-              text: strings.t("button.refresh")
-              bordered: true
-              enabled: !root.blocked
-              opacity: enabled ? 1 : 0.45
-              foreground: root.foreground
+            HeroButton {
+              visible: root.page === "settings"
+              glyph: root.glyphOpen
+              tooltip: strings.t("button.openGoDaddy")
               fontFamily: root.fontFamily
-              fontSize: Style.font.caption
-              onClicked: root.refreshView()
-            }
-            Button {
-              text: strings.t("button.openGoDaddy")
-              bordered: true
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-              fontSize: Style.font.caption
               onClicked: root.openUrl(Godaddy.PORTFOLIO_URL)
             }
+
+            HeroButton {
+              glyph: root.page === "settings" ? root.glyphClose : root.glyphSettings
+              tooltip: root.page === "settings" ? strings.t("button.back") : strings.t("button.settings")
+              fontFamily: root.fontFamily
+              onClicked: root.page === "settings" ? root.goHome() : root.openSettings()
+            }
           }
         }
       }
 
-      ButtonGroup {
-        id: tabs
-
-        visible: !root.blocked
-        options: [
-          {
-            value: "domains",
-            label: strings.t("tab.domains"),
-            tooltip: strings.t("tab.domains.tip")
-          },
-          {
-            value: "dns",
-            label: strings.t("tab.dns"),
-            tooltip: strings.t("tab.dns.tip")
-          },
-          {
-            value: "available",
-            label: strings.t("tab.available"),
-            tooltip: strings.t("tab.available.tip")
-          }
-        ]
-        value: root.view
-        foreground: root.foreground
-        background: "transparent"
-        accent: root.accent
-        fontFamily: root.fontFamily
-        fontSize: Style.font.caption
-        focusable: false
-        onChanged: function (value) {
-          root.setView(value);
-        }
-      }
-
-      Row {
-        width: parent.width
-        visible: !root.blocked
-        spacing: Style.spacing.sm
-
-        TextField {
-          id: searchField
-
-          width: parent.width - (checkButton.visible ? checkButton.width + parent.spacing : 0)
-          foreground: root.foreground
-          placeholderText: strings.t("placeholder." + root.view)
-          text: root.query
-          onTextChanged: {
-            root.query = text;
-            root.selectedIndex = 0;
-            root.copiedText = "";
-          }
-          Keys.priority: Keys.BeforeItem
-          Keys.onPressed: function (event) {
-            if (root.handleKey(event))
-              event.accepted = true;
-          }
-        }
-
-        Button {
-          id: checkButton
-
-          visible: root.view === "available"
-          width: Math.max(Style.space(88), implicitWidth)
-          text: availRequest.busy ? strings.t("button.checking") : strings.t("button.check")
-          bordered: true
-          selected: true
-          enabled: root.query.trim() !== "" && !availRequest.busy
-          opacity: enabled ? 1 : 0.45
-          foreground: root.foreground
-          accent: root.accent
-          fontFamily: root.fontFamily
-          onClicked: root.checkAvailability()
-        }
-      }
-
-      PanelSeparator {
-        width: parent.width
-        visible: !root.blocked
-        foreground: root.foreground
-      }
-
-      // Section header: what the list below holds, and how much of it shows.
       Item {
         width: parent.width
-        visible: !root.blocked && (root.view === "domains" ? root.domains.length > 0 : root.view === "dns" ? root.dnsDomain !== "" : root.availability !== null)
-        implicitHeight: visible ? Math.max(sectionHeader.implicitHeight, sectionMeta.implicitHeight) : 0
+        visible: root.page === "domain"
+        implicitHeight: Math.max(backButton.height, pageTitle.implicitHeight + pageMeta.implicitHeight + Style.space(2))
 
-        PanelSectionHeader {
-          id: sectionHeader
+        PanelActionButton {
+          id: backButton
 
           anchors.left: parent.left
+          anchors.leftMargin: -root.inkInset(backButton.width, backMetrics)
           anchors.verticalCenter: parent.verticalCenter
-          text: root.view === "domains" ? strings.t("section.domains") : root.view === "dns" ? strings.t("section.records").arg(root.dnsDomain.toUpperCase()) : strings.t("section.result")
+          iconText: root.glyphBack
+          tooltipText: strings.t("button.back")
           foreground: root.foreground
           fontFamily: root.fontFamily
+          fontSize: Style.font.heading
+          onClicked: root.goHome()
         }
 
-        Text {
-          id: sectionMeta
+        Column {
+          anchors.left: backButton.right
+          anchors.right: pageAction.left
+          anchors.leftMargin: Style.space(8)
+          anchors.rightMargin: Style.space(8)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(2)
+
+          Text {
+            id: pageTitle
+
+            width: parent.width
+            text: root.domainName
+            textFormat: Text.PlainText
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.title
+            font.bold: true
+            elide: Text.ElideMiddle
+          }
+
+          Text {
+            id: pageMeta
+
+            width: parent.width
+            text: root.flash !== "" ? root.flash : root.domainMeta()
+            textFormat: Text.PlainText
+            color: root.flash === "" && root.domainEntry && Godaddy.needsAttention(root.domainEntry, root.warnDays, root.alertAutoRenewing) ? root.urgent : root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideRight
+          }
+        }
+
+        HeroButton {
+          id: pageAction
 
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
-          text: root.view === "domains" ? (root.summary.attention.length > 0 ? strings.tn("count.attention", root.summary.attention.length).arg(Commons.I18n.formatNumber(root.summary.attention.length)) + "  ·  " : "") + strings.t("count.shown").arg(Commons.I18n.formatNumber(root.visibleDomains.length)).arg(Commons.I18n.formatNumber(root.domains.length)) : root.view === "dns" && root.records.length > 0 ? strings.t("count.shown").arg(Commons.I18n.formatNumber(root.visibleRecords.length)).arg(Commons.I18n.formatNumber(root.records.length)) : ""
-          textFormat: Text.PlainText
-          color: root.foreground
-          opacity: 0.48
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
+          glyph: root.glyphRefresh
+          tooltip: strings.t("button.refresh")
+          fontFamily: root.fontFamily
+          opacity: dnsRequest.busy ? 0.45 : 1
+          onClicked: if (!dnsRequest.busy)
+            root.loadRecords()
         }
       }
 
-      // A domain pointed at other nameservers still has a zone at GoDaddy,
-      // but it is not the one anybody resolves from.
-      Text {
-        width: parent.width
-        visible: !root.blocked && root.view === "dns" && root.dnsEntry !== null && !root.dnsEntry.goDaddyDns
-        text: strings.t("dns.elsewhere")
-        textFormat: Text.PlainText
-        color: root.urgent
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        wrapMode: Text.WordWrap
+      // The header rule every built-in panel draws under its hero.
+      PanelSeparator {
+        foreground: root.foreground
       }
 
-      ListView {
-        id: itemList
-
+      // ── Signed out, or no CLI ────────────────────────────────────────
+      CursorSurface {
         width: parent.width
-        height: visible ? Math.min(contentHeight, root.maxListHeight) : 0
-        visible: !root.blocked && root.items.length > 0
-        clip: true
-        model: root.items
-        currentIndex: root.selectedIndex
-        boundsBehavior: Flickable.StopAtBounds
-
-        delegate: Rectangle {
-          id: row
-
-          required property var modelData
-          required property int index
-          readonly property bool selected: index === root.selectedIndex
-          readonly property color ink: selected ? root.selectedText : root.foreground
-          readonly property bool isDomain: root.view === "domains"
-          readonly property bool attention: isDomain && Godaddy.needsAttention(modelData, root.warnDays, root.alertAutoRenewing)
-
-          width: ListView.view.width
-          height: body.implicitHeight + Style.space(18)
-          radius: Style.cornerRadius / 2
-          color: selected ? root.selectedBackground : "transparent"
-
-          Rectangle {
-            anchors {
-              left: parent.left
-              right: parent.right
-              bottom: parent.bottom
-            }
-            visible: row.index < root.items.length - 1 && !row.selected
-            height: 1
-            color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
-          }
-
-          Column {
-            id: body
-
-            anchors {
-              left: parent.left
-              right: parent.right
-              verticalCenter: parent.verticalCenter
-              leftMargin: Style.spacing.rowPaddingX
-              rightMargin: Style.spacing.rowPaddingX
-            }
-            spacing: Style.space(3)
-
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(primary.implicitHeight, trailing.implicitHeight)
-
-              Text {
-                id: primary
-
-                anchors {
-                  left: parent.left
-                  right: trailing.left
-                  top: parent.top
-                  rightMargin: Style.space(12)
-                }
-                text: row.isDomain ? row.modelData.domain : row.modelData.type + "   " + row.modelData.name
-                textFormat: Text.PlainText
-                color: row.ink
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.body
-                font.bold: true
-                elide: Text.ElideRight
-              }
-
-              Text {
-                id: trailing
-
-                anchors.right: parent.right
-                anchors.top: parent.top
-                text: row.isDomain ? root.daysLabel(row.modelData.daysLeft) : row.modelData.ttl !== null ? strings.t("dns.ttl").arg(Commons.I18n.formatNumber(row.modelData.ttl)) : ""
-                textFormat: Text.PlainText
-                color: row.attention && !row.selected ? root.urgent : row.ink
-                opacity: row.attention ? 1 : 0.66
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: row.attention
-              }
-            }
-
-            Text {
-              width: parent.width
-              text: row.isDomain ? (row.modelData.expiresAt !== null ? strings.t("domain.expires").arg(root.dateLabel(row.modelData.expiresAt)) : strings.t("domain.noDate")) + "  ·  " + (row.modelData.autoRenew ? strings.t("domain.autoRenew") : strings.t("domain.manual")) + (row.modelData.goDaddyDns ? "" : "  ·  " + strings.t("domain.dnsElsewhere")) : (row.modelData.priority !== null ? strings.t("dns.priority").arg(Commons.I18n.formatNumber(row.modelData.priority)) + "  ·  " : "") + row.modelData.data
-              textFormat: Text.PlainText
-              color: row.ink
-              opacity: 0.58
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideRight
-            }
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onEntered: root.selectedIndex = row.index
-            onClicked: function (mouse) {
-              root.selectedIndex = row.index;
-              root.activate(mouse.button === Qt.RightButton);
-            }
-          }
-        }
-      }
-
-      // The availability answer: a verdict, then a price per term.
-      Column {
-        width: parent.width
-        visible: !root.blocked && root.view === "available" && root.availability !== null
-        spacing: Style.space(6)
-
-        Text {
-          width: parent.width
-          text: root.availability ? strings.t(root.availability.available ? "available.yes" : "available.no").arg(root.availability.domain) : ""
-          textFormat: Text.PlainText
-          color: root.availability && root.availability.available ? root.accent : root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
-          elide: Text.ElideRight
-        }
-
-        Text {
-          width: parent.width
-          visible: root.availability !== null && !root.availability.definitive
-          text: strings.t("available.estimate")
-          textFormat: Text.PlainText
-          color: root.foreground
-          opacity: 0.5
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
-
-        Repeater {
-          model: root.availability && root.availability.available ? root.availability.terms : []
-
-          delegate: Item {
-            required property var modelData
-
-            width: parent.width
-            implicitHeight: Math.max(termLabel.implicitHeight, termPrice.implicitHeight) + Style.space(6)
-
-            Text {
-              id: termLabel
-
-              anchors.left: parent.left
-              anchors.verticalCenter: parent.verticalCenter
-              text: strings.tn("available.term", modelData.period).arg(Commons.I18n.formatNumber(modelData.period))
-              textFormat: Text.PlainText
-              color: root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-            }
-
-            Text {
-              id: termPrice
-
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              text: strings.t("available.price").arg(Commons.I18n.formatNumber(modelData.price, 2)).arg(root.availability.currency) + (modelData.renewal !== null ? "  ·  " + strings.t("available.renews").arg(Commons.I18n.formatNumber(modelData.renewal, 2)).arg(root.availability.currency) : "")
-              textFormat: Text.PlainText
-              color: root.foreground
-              opacity: 0.72
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-            }
-          }
-        }
-
-        Item {
-          width: parent.width
-          visible: root.availability !== null && root.availability.available
-          implicitHeight: visible ? Math.max(feesNote.implicitHeight, registerButton.implicitHeight) : 0
-
-          Text {
-            id: feesNote
-
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            text: strings.t("available.fees")
-            textFormat: Text.PlainText
-            color: root.foreground
-            opacity: 0.46
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-          }
-
-          Button {
-            id: registerButton
-
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            text: strings.t("available.register")
-            bordered: true
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            fontSize: Style.font.caption
-            onClicked: root.openUrl(Godaddy.searchUrl(root.availability.domain))
-          }
-        }
-      }
-
-      // Everything that isn't a list: loading, empty, errors, and the two
-      // states that block the whole panel.
-      BorderSurface {
-        id: stateCard
-
-        readonly property bool loading: root.view === "domains" ? domainsRequest.busy && root.domains.length === 0 : root.view === "dns" ? dnsRequest.busy : availRequest.busy
-        readonly property string errorCode: root.blocked ? root.domainsErrorCode : root.view === "domains" ? root.domainsErrorCode : root.view === "dns" ? root.dnsErrorCode : root.availErrorCode
-        readonly property string errorMessage: root.view === "dns" ? root.dnsErrorMessage : root.view === "available" ? root.availErrorMessage : root.domainsErrorMessage
-        readonly property string title: root.missingCli ? strings.t("error.noGddy.title") : root.signedOut ? strings.t("error.signedOut.title") : loading ? strings.t("state.loading") : errorCode !== "" ? strings.t("error.title") : root.view === "domains" ? (root.domains.length === 0 ? strings.t("state.noDomains") : strings.t("state.noMatch")) : root.view === "dns" ? (root.dnsDomain === "" ? strings.t("dns.pick") : root.records.length === 0 ? strings.t("dns.empty") : strings.t("dns.noMatch")) : strings.t("available.hint")
-        readonly property string detail: root.missingCli ? strings.t("error.noGddy") : root.signedOut ? strings.t("error.signedOut") : loading || errorCode === "" ? "" : root.errorText(errorCode, errorMessage)
-
-        width: parent.width
-        visible: root.blocked || errorCode !== "" || (root.view === "available" ? root.availability === null : root.items.length === 0 || (loading && root.view === "dns"))
-        implicitHeight: visible ? stateColumn.implicitHeight + Style.space(36) : 0
-        color: Style.controlFill(false, false, root.foreground, root.accent)
-        borderSpec: Border.controlSpec("normal", root.foreground, root.accent)
-        radius: Style.cornerRadius
+        visible: root.blocked && root.page === "list"
+        bordered: true
+        foreground: root.foreground
+        implicitHeight: blockedColumn.implicitHeight + Style.space(28)
 
         Column {
-          id: stateColumn
+          id: blockedColumn
 
-          width: parent.width - Style.space(40)
-          anchors.centerIn: parent
-          spacing: Style.space(8)
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.margins: Style.space(14)
+          spacing: Style.space(10)
 
           Text {
             width: parent.width
-            text: stateCard.title
+            text: root.missingCli ? strings.t("error.noGddy.title") : strings.t("error.signedOut.title")
             textFormat: Text.PlainText
             color: root.foreground
             font.family: root.fontFamily
             font.pixelSize: Style.font.body
             font.bold: true
-            horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
           }
 
           Text {
             width: parent.width
-            visible: text !== ""
-            text: stateCard.detail
+            text: root.missingCli ? strings.t("error.noGddy") : strings.t("error.signedOut")
             textFormat: Text.PlainText
-            color: root.foreground
-            opacity: 0.56
+            color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
-            horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
           }
 
           Button {
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: root.blocked
             text: root.missingCli ? strings.t("button.install") : strings.t("button.signIn")
             bordered: true
             selected: true
@@ -881,44 +1016,976 @@ Panel {
         }
       }
 
-      PanelSeparator {
+      // ── Tabs, as the Basecamp plugin draws them ─────────────────────
+      Item {
         width: parent.width
+        visible: root.page === "list" && !root.blocked
+        implicitHeight: tabRow.implicitHeight
+
+        Row {
+          id: tabRow
+
+          anchors.left: parent.left
+          spacing: Style.space(2)
+
+          Button {
+            text: strings.t("tab.search")
+            selected: root.tab === "search"
+            foreground: root.foreground
+            background: "transparent"
+            accent: root.accent
+            fontFamily: root.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(7)
+            verticalPadding: Style.space(1)
+            onClicked: root.setTab("search")
+          }
+
+          Button {
+            text: strings.t("tab.mine")
+            selected: root.tab === "mine"
+            foreground: root.foreground
+            background: "transparent"
+            accent: root.accent
+            fontFamily: root.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(7)
+            verticalPadding: Style.space(1)
+            onClicked: root.setTab("mine")
+          }
+        }
+
+        // Sync, small, on the count's baseline, its ink ending at the
+        // content edge: the list refreshes by itself, so this is for after a
+        // change made on GoDaddy.
+        Text {
+          id: syncGlyph
+
+          anchors.right: parent.right
+          anchors.rightMargin: -(syncMetrics.advanceWidth - syncMetrics.tightBoundingRect.x - syncMetrics.tightBoundingRect.width)
+          anchors.baseline: countText.baseline
+          visible: root.tab === "mine"
+          text: root.glyphRefresh
+          textFormat: Text.PlainText
+          color: syncMouse.containsMouse ? root.foreground : root.dim
+          opacity: domainsRequest.busy ? 0.45 : 1
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+
+          MouseArea {
+            id: syncMouse
+
+            anchors.fill: parent
+            anchors.margins: -Style.space(4)
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: if (!domainsRequest.busy)
+              root.refreshDomains()
+          }
+
+          PanelToolTip {
+            visible: syncMouse.containsMouse
+            text: strings.t("button.refresh")
+          }
+        }
+
+        Text {
+          id: countText
+
+          anchors.right: syncGlyph.left
+          anchors.rightMargin: Style.space(6)
+          anchors.verticalCenter: tabRow.verticalCenter
+          visible: root.tab === "mine"
+          text: root.countLabel()
+          textFormat: Text.PlainText
+          color: root.query.trim() === "" && root.summary.attention.length > 0 ? root.urgent : root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+      }
+
+      // One field, whose job follows the tab: the domain to look up on
+      // SEARCH, a filter on MY DOMAINS. On SEARCH a separate filter button
+      // sits at its end, a square the height of the field, as on GoDaddy.
+      Item {
+        width: parent.width
+        visible: root.page === "list" && !root.blocked
+        implicitHeight: searchField.implicitHeight
+
+        TextField {
+          id: searchField
+
+          anchors.left: parent.left
+          anchors.right: filterButton.visible ? filterButton.left : parent.right
+          anchors.rightMargin: filterButton.visible ? Style.space(6) : 0
+          foreground: root.foreground
+          placeholderText: root.tab === "search" ? strings.t("placeholder.search") : strings.t("placeholder.mine")
+          onTextChanged: {
+            if (root.tab === "search") {
+              root.searchText = text;
+              root.suggestIndex = -1;
+              return;
+            }
+            root.query = text;
+            root.selectedIndex = -1;
+            domainList.positionViewAtBeginning();
+          }
+          Keys.priority: Keys.BeforeItem
+          Keys.onPressed: function (event) {
+            if (root.handleKey(event, true))
+              event.accepted = true;
+          }
+        }
+
+        Button {
+          id: filterButton
+
+          visible: root.tab === "search"
+          anchors.right: parent.right
+          width: searchField.height
+          height: searchField.height
+          iconText: root.glyphFilter
+          tooltipText: strings.t("button.filters")
+          bordered: true
+          selected: root.filterOpen
+          foreground: root.filtersCustom ? root.accent : root.foreground
+          accent: root.accent
+          fontFamily: root.fontFamily
+          horizontalPadding: 0
+          verticalPadding: 0
+          onClicked: root.filterOpen ? root.closeFilter() : root.filterOpen = true
+        }
+      }
+
+      Text {
+        width: parent.width
+        visible: root.page === "list" && root.tab === "mine" && text !== ""
+        text: root.flash !== "" ? root.flash : !root.blocked && root.domainsErrorCode !== "" ? root.errorText(root.domainsErrorCode, root.domainsErrorMessage) : ""
+        textFormat: Text.PlainText
+        color: root.flash !== "" ? root.dim : root.urgent
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        elide: Text.ElideRight
+      }
+
+      // ── SEARCH: the filter, in place of the results while it is open ─
+      Column {
+        width: parent.width
+        visible: root.page === "list" && root.tab === "search" && root.filterOpen && !root.blocked
+        spacing: Style.space(10)
+
+        PanelSectionHeader {
+          text: strings.t("filter.sort")
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+        }
+
+        Row {
+          spacing: Style.space(2)
+
+          Repeater {
+            model: [
+              {
+                value: "recommended",
+                label: strings.t("filter.recommended")
+              },
+              {
+                value: "price",
+                label: strings.t("filter.price")
+              }
+            ]
+
+            delegate: Button {
+              required property var modelData
+
+              text: modelData.label
+              selected: root.sortMode === modelData.value
+              foreground: root.foreground
+              background: "transparent"
+              accent: root.accent
+              fontFamily: root.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(7)
+              verticalPadding: Style.space(1)
+              onClicked: root.sortMode = modelData.value
+            }
+          }
+        }
+
+        Item {
+          width: parent.width
+          implicitHeight: Math.max(endingsHeader.implicitHeight, clearButton.implicitHeight)
+
+          PanelSectionHeader {
+            id: endingsHeader
+
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            text: strings.t("filter.endings")
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          Button {
+            id: clearButton
+
+            anchors.right: parent.right
+
+            // Pulled out by its padding, so the label ends at the content edge.
+
+            anchors.rightMargin: -Style.space(4)
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.tldFilter.length > 0
+            text: strings.t("filter.clear")
+            foreground: root.dim
+            background: "transparent"
+            accent: root.accent
+            fontFamily: root.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(4)
+            verticalPadding: Style.space(1)
+            onClicked: root.clearTlds()
+          }
+        }
+
+        Flow {
+          width: parent.width
+          spacing: Style.space(6)
+
+          Repeater {
+            model: Godaddy.TLD_CHOICES
+
+            delegate: Button {
+              required property string modelData
+
+              text: "." + modelData
+              bordered: true
+              selected: root.tldFilter.indexOf(modelData) >= 0
+              foreground: root.foreground
+              accent: root.accent
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              horizontalPadding: Style.space(8)
+              verticalPadding: Style.space(2)
+              onClicked: root.toggleTld(modelData)
+            }
+          }
+        }
+
+        Text {
+          width: parent.width
+          visible: root.tldFilter.length === 0
+          text: strings.t("filter.any")
+          textFormat: Text.PlainText
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+
+        Item {
+          width: parent.width
+          implicitHeight: Math.max(similarLabel.implicitHeight, similarSwitch.implicitHeight)
+
+          Column {
+            id: similarLabel
+
+            anchors.left: parent.left
+            anchors.right: similarSwitch.left
+            anchors.rightMargin: Style.space(12)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(1)
+
+            Text {
+              width: parent.width
+              text: strings.t("filter.similar")
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Text {
+              width: parent.width
+              text: strings.t("filter.similarHint")
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideRight
+            }
+          }
+
+          ToggleSwitch {
+            id: similarSwitch
+
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            checked: root.similarNames
+            foreground: root.foreground
+            onToggled: root.similarNames = !root.similarNames
+          }
+        }
+
+        Button {
+          width: parent.width
+          text: strings.t("filter.done")
+          bordered: true
+          selected: true
+          foreground: root.foreground
+          accent: root.accent
+          fontFamily: root.fontFamily
+          onClicked: root.closeFilter()
+        }
+      }
+
+      // ── SEARCH: the domain asked about ───────────────────────────────
+      Text {
+        width: parent.width
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && !root.blocked && root.availability === null
+        topPadding: Style.space(12)
+        bottomPadding: Style.space(12)
+        text: availRequest.busy ? strings.t("state.checking") : root.availErrorCode !== "" ? root.errorText(root.availErrorCode, root.availErrorMessage) : strings.t("search.hint")
+        textFormat: Text.PlainText
+        color: root.availErrorCode !== "" && !availRequest.busy ? root.urgent : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+      }
+
+      CursorSurface {
+        width: parent.width
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && root.availability !== null
+        current: root.availability !== null && root.availability.available
+        bordered: true
+        foreground: root.foreground
+        implicitHeight: verdictRow.implicitHeight + Style.space(24)
+
+        RowLayout {
+          id: verdictRow
+
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.leftMargin: Style.space(14)
+          anchors.rightMargin: Style.space(14)
+          spacing: Style.space(12)
+
+          Text {
+            // Your own domain is taken, but by you: a check, not a cross.
+            text: root.availability && (root.availability.available || root.checkedOwned) ? root.glyphAvailable : root.glyphTaken
+            textFormat: Text.PlainText
+            color: root.availability && root.availability.available ? root.accent : root.checkedOwned ? root.foreground : root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.display
+            Layout.alignment: Qt.AlignVCenter
+          }
+
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(2)
+
+            Text {
+              Layout.fillWidth: true
+              text: root.availability ? root.availability.domain : ""
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.title
+              font.bold: true
+              elide: Text.ElideMiddle
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: root.availability === null ? "" : root.availability.available ? strings.t("available.yes") : root.checkedOwned ? strings.t("available.yours") : strings.t("available.no")
+              textFormat: Text.PlainText
+              color: root.availability && root.availability.available ? root.accent : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+            }
+
+            Text {
+              Layout.fillWidth: true
+              visible: root.availability !== null && !root.availability.definitive
+              text: strings.t("available.estimate")
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+
+          // First-year price, and what it renews at.
+          ColumnLayout {
+            visible: root.availability !== null && root.availability.available && root.checkedTerm !== null
+            spacing: Style.space(2)
+            Layout.alignment: Qt.AlignVCenter
+
+            Text {
+              Layout.alignment: Qt.AlignRight
+              text: root.checkedTerm ? root.money(root.checkedTerm.price, root.availability.currency) : ""
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+
+            Text {
+              Layout.alignment: Qt.AlignRight
+              visible: root.checkedTerm !== null && root.checkedTerm.renewal !== null
+              text: root.checkedTerm && root.checkedTerm.renewal !== null ? strings.t("available.renews").arg(Commons.I18n.formatNumber(root.checkedTerm.renewal, 2)) : ""
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+          }
+        }
+
+        // An owned domain opens to its own page from here.
+        MouseArea {
+          anchors.fill: parent
+          enabled: root.checkedOwned
+          cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+          onClicked: root.openDomain(root.checkedDomain)
+        }
+      }
+
+      Button {
+        width: parent.width
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && root.availability !== null && root.availability.available
+        text: strings.t("available.register")
+        bordered: true
+        selected: true
+        foreground: root.foreground
+        accent: root.accent
+        fontFamily: root.fontFamily
+        onClicked: root.openUrl(Godaddy.searchUrl(root.availability.domain))
+      }
+
+      // ── SEARCH: other endings for the name ──────────────────────────
+      Item {
+        width: parent.width
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && root.seed !== ""
+        implicitHeight: moreHeader.implicitHeight
+
+        PanelSectionHeader {
+          id: moreHeader
+
+          anchors.left: parent.left
+          text: root.similarNames ? strings.t("section.moreOptions") : strings.t("section.moreEndings")
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+        }
+
+        Text {
+          anchors.right: parent.right
+          anchors.verticalCenter: moreHeader.verticalCenter
+          visible: root.arranged.length > 0
+          text: Commons.I18n.formatNumber(root.arranged.length)
+          textFormat: Text.PlainText
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+      }
+
+      ListView {
+        id: suggestList
+
+        width: parent.width
+        height: visible ? Math.min(contentHeight, Style.space(216)) : 0
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && root.arranged.length > 0
+        clip: true
+        spacing: Style.space(2)
+        model: root.arranged
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar {
+          policy: ScrollBar.AsNeeded
+        }
+
+        delegate: CursorSurface {
+          id: suggestRow
+
+          required property var modelData
+          required property int index
+
+          width: ListView.view.width
+          implicitHeight: suggestBody.implicitHeight + Style.space(12)
+          hasCursor: index === root.suggestIndex
+          foreground: root.foreground
+
+          MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: root.suggestIndex = suggestRow.index
+            onExited: if (root.suggestIndex === suggestRow.index)
+              root.suggestIndex = -1
+            onClicked: root.pickSuggestion(suggestRow.modelData.domain)
+          }
+
+          RowLayout {
+            id: suggestBody
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Style.space(10)
+            anchors.rightMargin: Style.space(10)
+            spacing: Style.space(10)
+
+            Text {
+              Layout.fillWidth: true
+              text: suggestRow.modelData.domain
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+              elide: Text.ElideRight
+            }
+
+            ColumnLayout {
+              spacing: Style.space(1)
+              Layout.alignment: Qt.AlignVCenter
+
+              Text {
+                Layout.alignment: Qt.AlignRight
+                text: suggestRow.modelData.price !== null ? root.money(suggestRow.modelData.price, suggestRow.modelData.currency) : strings.t("suggest.noPrice")
+                textFormat: Text.PlainText
+                color: suggestRow.modelData.price !== null ? root.foreground : root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              Text {
+                Layout.alignment: Qt.AlignRight
+                visible: suggestRow.modelData.renewal !== null
+                text: suggestRow.modelData.renewal !== null ? strings.t("available.renews").arg(Commons.I18n.formatNumber(suggestRow.modelData.renewal, 2)) : ""
+                textFormat: Text.PlainText
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+              }
+            }
+          }
+        }
+      }
+
+      Text {
+        width: parent.width
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && root.seed !== "" && root.arranged.length === 0
+        topPadding: Style.space(4)
+        bottomPadding: Style.space(4)
+        text: suggestRequest.busy ? strings.t("suggest.loading") : root.suggestErrorCode !== "" ? root.errorText(root.suggestErrorCode, root.suggestErrorMessage) : strings.t("suggest.none")
+        textFormat: Text.PlainText
+        color: root.suggestErrorCode !== "" && !suggestRequest.busy ? root.urgent : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+      }
+
+      Text {
+        width: parent.width
+        visible: root.page === "list" && root.tab === "search" && !root.filterOpen && (root.arranged.length > 0 || (root.availability !== null && root.availability.available))
+        text: strings.t("available.fees")
+        textFormat: Text.PlainText
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+
+      // ── MY DOMAINS ───────────────────────────────────────────────────
+      ListView {
+        id: domainList
+
+        width: parent.width
+        height: visible ? Math.min(contentHeight, Style.space(372)) : 0
+        visible: root.page === "list" && root.tab === "mine" && root.visibleDomains.length > 0
+        clip: true
+        spacing: Style.space(2)
+        model: root.visibleDomains
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar {
+          policy: ScrollBar.AsNeeded
+        }
+
+        delegate: CursorSurface {
+          id: row
+
+          required property var modelData
+          required property int index
+          readonly property bool attention: Godaddy.needsAttention(modelData, root.warnDays, root.alertAutoRenewing)
+
+          width: ListView.view.width
+          implicitHeight: rowBody.implicitHeight + Style.space(14)
+          hasCursor: index === root.selectedIndex
+          foreground: root.foreground
+
+          MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onEntered: root.selectedIndex = row.index
+            onExited: if (root.selectedIndex === row.index)
+              root.selectedIndex = -1
+            onClicked: function (mouse) {
+              root.selectedIndex = row.index;
+              if (mouse.button === Qt.RightButton)
+                root.copy(row.modelData.domain);
+              else
+                root.openDomain(row.modelData.domain);
+            }
+          }
+
+          RowLayout {
+            id: rowBody
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Style.space(10)
+            anchors.rightMargin: Style.space(10)
+            spacing: Style.space(10)
+
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: Style.space(1)
+
+              Text {
+                Layout.fillWidth: true
+                text: row.modelData.domain
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                elide: Text.ElideRight
+              }
+
+              Text {
+                Layout.fillWidth: true
+                text: root.rowDetail(row.modelData)
+                textFormat: Text.PlainText
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideRight
+              }
+            }
+
+            Text {
+              text: root.daysShort(row.modelData.daysLeft)
+              textFormat: Text.PlainText
+              color: row.attention ? root.urgent : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: row.attention
+              Layout.alignment: Qt.AlignVCenter
+            }
+          }
+        }
+      }
+
+      Text {
+        width: parent.width
+        visible: root.page === "list" && root.tab === "mine" && !root.blocked && root.visibleDomains.length === 0
+        topPadding: Style.space(12)
+        bottomPadding: Style.space(12)
+        text: domainsRequest.busy && root.domains.length === 0 ? strings.t("state.loading") : root.domains.length === 0 ? (root.domainsErrorCode !== "" ? "" : strings.t("state.noDomains")) : strings.t("state.noMatch")
+        textFormat: Text.PlainText
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+      }
+
+      // ── Settings: who is signed in, and the two settings that matter ─
+      Column {
+        width: parent.width
+        visible: root.page === "settings"
+        spacing: Style.space(10)
+
+        Repeater {
+          model: root.page !== "settings" ? [] : [
+            {
+              label: root.account && root.account.signedIn ? strings.t("account.identity") : strings.t("account.status"),
+              value: root.account === null ? (accountRequest.busy ? strings.t("state.loading") : root.missingCli ? strings.t("hero.noGddy") : strings.t("account.unknown")) : !root.account.signedIn ? strings.t("hero.signedOut") : root.account.identity !== "" ? root.account.identity : root.account.token ? strings.t("account.tokenOnly") : strings.t("account.unknown")
+            },
+            {
+              label: strings.t("settings.background"),
+              value: root.refreshHours > 0 ? strings.tn("settings.everyHours", root.refreshHours).arg(Commons.I18n.formatNumber(root.refreshHours)) : strings.t("settings.off")
+            },
+            {
+              label: strings.t("settings.warn"),
+              value: root.warnLabel()
+            }
+          ]
+
+          delegate: Item {
+            required property var modelData
+
+            width: parent.width
+            implicitHeight: settingLabel.implicitHeight
+
+            Text {
+              id: settingLabel
+
+              anchors.left: parent.left
+              text: modelData.label
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Text {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(implicitWidth, parent.width - settingLabel.implicitWidth - Style.space(16))
+              text: modelData.value
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              horizontalAlignment: Text.AlignRight
+              elide: Text.ElideMiddle
+            }
+          }
+        }
+      }
+
+      // ── A domain: the facts, then its DNS records ────────────────────
+      Column {
+        width: parent.width
+        visible: root.page === "domain" && root.domainEntry !== null
+        spacing: Style.space(6)
+
+        Repeater {
+          model: root.domainEntry ? [
+            {
+              label: strings.t("fact.renewal"),
+              value: root.domainEntry.autoRenew ? strings.t("fact.autoRenew") : strings.t("fact.manual")
+            },
+            {
+              label: strings.t("fact.dns"),
+              value: root.domainEntry.goDaddyDns ? strings.t("fact.dnsGoDaddy") : (root.domainEntry.nameServers.length > 0 ? root.domainEntry.nameServers[0] : strings.t("fact.dnsElsewhere"))
+            },
+            {
+              label: strings.t("fact.status"),
+              value: root.statusLabel(root.domainEntry.status)
+            }
+          ] : []
+
+          delegate: Item {
+            required property var modelData
+
+            width: parent.width
+            implicitHeight: Math.max(factLabel.implicitHeight, factValue.implicitHeight)
+
+            Text {
+              id: factLabel
+
+              anchors.left: parent.left
+              text: modelData.label
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Text {
+              id: factValue
+
+              anchors.right: parent.right
+              width: Math.min(implicitWidth, parent.width - factLabel.implicitWidth - Style.space(16))
+              text: modelData.value
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              horizontalAlignment: Text.AlignRight
+              elide: Text.ElideLeft
+            }
+          }
+        }
+      }
+
+      PanelSeparator {
+        visible: root.page === "domain"
         foreground: root.foreground
       }
 
       Item {
         width: parent.width
-        implicitHeight: Math.max(footerNote.implicitHeight, keyHints.implicitHeight)
+        visible: root.page === "domain"
+        implicitHeight: recordsHeader.implicitHeight
 
-        Text {
-          id: footerNote
+        PanelSectionHeader {
+          id: recordsHeader
 
           anchors.left: parent.left
-          anchors.right: keyHints.left
-          anchors.rightMargin: Style.space(12)
-          anchors.verticalCenter: parent.verticalCenter
-          text: root.copiedText !== "" ? strings.t("copied").arg(root.copiedText) : root.view === "available" && root.availability !== null && root.checkedDomain !== Godaddy.domainFromInput(root.query) ? strings.t("available.changed") : strings.t("footer.readOnly")
-          textFormat: Text.PlainText
-          color: root.foreground
-          opacity: root.copiedText !== "" ? 0.8 : 0.46
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
+          text: strings.t("section.records")
+          foreground: root.foreground
+          fontFamily: root.fontFamily
         }
 
         Text {
-          id: keyHints
-
           anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          visible: !root.blocked
-          text: strings.t("hints." + root.view)
+          anchors.verticalCenter: recordsHeader.verticalCenter
+          visible: root.records.length > 0
+          text: root.recordQuery.trim() !== "" ? strings.t("count.shown").arg(Commons.I18n.formatNumber(root.visibleRecords.length)).arg(Commons.I18n.formatNumber(root.records.length)) : Commons.I18n.formatNumber(root.records.length)
           textFormat: Text.PlainText
-          color: root.foreground
-          opacity: 0.32
+          color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
+      }
+
+      // A domain pointed at other nameservers may still have a zone at
+      // GoDaddy, but it is not the one anybody resolves from.
+      Text {
+        width: parent.width
+        visible: root.page === "domain" && root.dnsElsewhere && root.dnsErrorCode !== "ZONE_NOT_FOUND"
+        text: strings.t("dns.elsewhere")
+        textFormat: Text.PlainText
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+
+      TextField {
+        id: recordField
+
+        width: parent.width
+        visible: root.page === "domain" && root.records.length > 8
+        foreground: root.foreground
+        placeholderText: strings.t("placeholder.records")
+        onTextChanged: {
+          root.recordQuery = text;
+          root.recordIndex = -1;
+          recordList.positionViewAtBeginning();
+        }
+        Keys.priority: Keys.BeforeItem
+        Keys.onPressed: function (event) {
+          if (root.handleKey(event, true))
+            event.accepted = true;
+        }
+      }
+
+      ListView {
+        id: recordList
+
+        width: parent.width
+        height: visible ? Math.min(contentHeight, Style.space(300)) : 0
+        visible: root.page === "domain" && root.visibleRecords.length > 0
+        clip: true
+        spacing: Style.space(2)
+        model: root.visibleRecords
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar {
+          policy: ScrollBar.AsNeeded
+        }
+
+        delegate: CursorSurface {
+          id: recordRow
+
+          required property var modelData
+          required property int index
+
+          width: ListView.view.width
+          implicitHeight: recordBody.implicitHeight + Style.space(12)
+          hasCursor: index === root.recordIndex
+          foreground: root.foreground
+
+          MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: root.recordIndex = recordRow.index
+            onExited: if (root.recordIndex === recordRow.index)
+              root.recordIndex = -1
+            onClicked: {
+              root.recordIndex = recordRow.index;
+              root.copy(recordRow.modelData.data);
+            }
+          }
+
+          RowLayout {
+            id: recordBody
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Style.space(10)
+            anchors.rightMargin: Style.space(10)
+            spacing: Style.space(10)
+
+            Text {
+              text: recordRow.modelData.type
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              Layout.preferredWidth: Style.space(40)
+              Layout.alignment: Qt.AlignTop
+              topPadding: Style.space(1)
+            }
+
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: Style.space(1)
+
+              Text {
+                Layout.fillWidth: true
+                text: recordRow.modelData.name
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                elide: Text.ElideRight
+              }
+
+              Text {
+                Layout.fillWidth: true
+                // An SOA or a bare record has no value worth a second line.
+                visible: text !== ""
+                text: (recordRow.modelData.priority !== null ? Commons.I18n.formatNumber(recordRow.modelData.priority) + "  " : "") + recordRow.modelData.data
+                textFormat: Text.PlainText
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideRight
+              }
+            }
+          }
+        }
+      }
+
+      Text {
+        width: parent.width
+        visible: root.page === "domain" && root.visibleRecords.length === 0
+        topPadding: Style.space(8)
+        bottomPadding: Style.space(8)
+        text: dnsRequest.busy ? strings.t("state.loading") : root.zoneElsewhere ? strings.t("dns.hostedElsewhere") : root.dnsErrorCode !== "" ? root.errorText(root.dnsErrorCode, root.dnsErrorMessage) : root.records.length === 0 ? strings.t("dns.empty") : strings.t("dns.noMatch")
+        textFormat: Text.PlainText
+        color: root.dnsErrorCode !== "" && !root.zoneElsewhere && !dnsRequest.busy ? root.urgent : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
       }
     }
   }
