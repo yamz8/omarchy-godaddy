@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "yamz8.godaddy",
+  "name": "GoDaddy",
+  "version": "0.1.0",
+  "author": "yamz8",
+  "license": "MIT",
+  "description": "Your GoDaddy domains from the Omarchy bar: expiry countdown, DNS records and availability checks, read-only, through GoDaddy's official gddy CLI",
+  "kinds": [
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "barWidget": "GoDaddy.qml"
+  },
+  "barWidget": {
+    "displayName": "GoDaddy",
+    "description": "GoDaddy domain expiry, DNS records and availability",
+    "category": "Plugin",
+    "defaultSection": "right",
+    "allowMultiple": false,
+    "defaults": {
+      "warnDays": 30,
+      "alertAutoRenewing": false,
+      "refreshHours": 12
+    },
+    "schema": [
+      {
+        "key": "warnDays",
+        "type": "integer",
+        "label": "Warn this many days before a domain expires",
+        "min": 1,
+        "max": 365,
+        "step": 1,
+        "defaultValue": 30,
+        "description": "Inside this window the bar icon turns the urgent colour and counts down to the domain. Expired domains always count."
+      },
+      {
+        "key": "alertAutoRenewing",
+        "type": "boolean",
+        "label": "Warn about domains that auto-renew too",
+        "defaultValue": false,
+        "description": "Off: only domains that will lapse unless you act light the icon. On: every domain inside the window does."
+      },
+      {
+        "key": "refreshHours",
+        "type": "integer",
+        "label": "Background refresh (hours, 0 = off)",
+        "min": 0,
+        "max": 48,
+        "step": 1,
+        "defaultValue": 12,
+        "description": "How often the widget asks GoDaddy for the domain list without the panel open. Off still refreshes whenever you open the panel."
+      }
+    ]
+  }
+}

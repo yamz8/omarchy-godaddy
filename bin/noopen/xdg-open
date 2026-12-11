@@ -1,0 +1,5 @@
+#!/bin/sh
+# Put first on PATH only for the gddy processes the GoDaddy plugin starts, so a GoDaddy
+# sign-in can never open a browser from the bar. It opens nothing and says so.
+echo "omarchy-godaddy: not opening a browser; sign in from the panel instead" >&2
+exit 1

@@ -1,0 +1,112 @@
+#!/bin/bash
+# The only way the GoDaddy plugin talks to GoDaddy. It runs the official GoDaddy CLI
+# (gddy) for four read-only questions, and signs in when the user asks:
+#
+#   godaddy status              is gddy installed and signed in to prod?
+#   godaddy domains             the account's domains, with expiry dates
+#   godaddy dns <domain>        one domain's DNS records
+#   godaddy available <domain>  can a domain be registered, and for how much
+#   godaddy login               sign in, in a terminal, when the user asks to
+#
+# Every answer is JSON on stdout. Failures the plugin must explain are
+# {"error":{"code":...,"message":...}}, the same shape gddy uses for its own.
+#
+# gddy has no switch to stop it opening a browser: any command that finds no
+# usable credential starts an OAuth login with xdg-open and waits for it. A bar
+# widget refreshing in the background must never do that, so this script
+#   1. refuses to run a data command unless `gddy auth status` says prod is
+#      signed in (or a PAT is set), and
+#   2. runs gddy with an xdg-open of its own that does nothing, and a time
+#      limit, so even a refresh that fails mid-way cannot pop a browser up.
+# Signing in stays something the user does, from the panel's button.
+
+set -uo pipefail
+
+# Tens of domains or records are a few tens of kilobytes; 4 MiB is headroom
+# that still bounds what the shell will hold. The plugin refuses anything that
+# reaches it.
+MAX_BYTES=4194304
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+fail() {
+  # Codes and messages are fixed strings from this script, never user input,
+  # so they need no JSON escaping.
+  printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$2"
+  exit "$3"
+}
+
+gddy_bin=$(command -v gddy 2>/dev/null || true)
+if [[ -z $gddy_bin && -x $HOME/.local/bin/gddy ]]; then
+  gddy_bin=$HOME/.local/bin/gddy
+fi
+[[ -n $gddy_bin ]] || fail NO_GDDY "The GoDaddy CLI (gddy) is not installed" 10
+
+# The no-op xdg-open goes first on PATH. BROWSER is cleared so nothing else
+# can name a browser for gddy either.
+run_gddy() {
+  PATH="$here/noopen:$PATH" BROWSER="" timeout 45 "$gddy_bin" "$@" --env prod --json --timeout 30s
+}
+
+signed_in() {
+  [[ -n ${GDDY_PAT:-}${GDDY_PAT_PROD:-} ]] && return 0
+  local pats status
+  pats=$(run_gddy pat list 2>/dev/null | head -c 65536)
+  # With --env, gddy answers with one object; without, a list of them. Both
+  # shapes are read the same way.
+  if jq -e '[.data | arrays // [.] | .[] | objects | select(.env == "prod")] | length > 0' \
+    <<<"$pats" >/dev/null 2>&1; then
+    return 0
+  fi
+  status=$(run_gddy auth status 2>/dev/null | head -c 65536)
+  jq -e '[.data | arrays // [.] | .[] | objects
+          | select(.env == "prod" and (.expired == false or .refreshable == true))] | length > 0' \
+    <<<"$status" >/dev/null 2>&1
+}
+
+# A registrable name in its ASCII form: labels of letters, digits and inner
+# hyphens, at least two of them, and no longer than DNS allows. An
+# internationalised name must arrive as punycode (xn--...).
+valid_domain() {
+  local d=$1
+  ((${#d} >= 3 && ${#d} <= 253)) || return 1
+  [[ $d =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || return 1
+  [[ ${d##*.} =~ [a-z] ]]
+}
+
+capped() {
+  # pipefail keeps gddy's own exit status; head -c holds the bound.
+  "$@" | head -c "$MAX_BYTES"
+}
+
+command=${1:-}
+case "$command" in
+status)
+  if signed_in; then
+    printf '{"data":{"signedIn":true}}\n'
+  else
+    printf '{"data":{"signedIn":false}}\n'
+  fi
+  ;;
+domains)
+  signed_in || fail SIGNED_OUT "Not signed in to GoDaddy" 11
+  capped run_gddy domain list --punycode --fields domain,status,expiresAt,renewBy,autoRenew,nameServers
+  ;;
+dns | available)
+  domain=$(tr '[:upper:]' '[:lower:]' <<<"${2:-}")
+  valid_domain "$domain" || fail BAD_DOMAIN "Not a valid domain name" 12
+  signed_in || fail SIGNED_OUT "Not signed in to GoDaddy" 11
+  if [[ $command == dns ]]; then
+    capped run_gddy dns list "$domain" --punycode
+  else
+    capped run_gddy domain available "$domain" --punycode --check-type full
+  fi
+  ;;
+login)
+  # Run only from the panel's Sign in button, in a terminal the user sees:
+  # here, and only here, gddy may open the browser for GoDaddy's consent page.
+  exec "$gddy_bin" auth login --env prod --human
+  ;;
+*)
+  fail USAGE "Usage: godaddy status|domains|dns <domain>|available <domain>|login" 2
+  ;;
+esac
