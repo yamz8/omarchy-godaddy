@@ -10,18 +10,20 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> ·
-  <a href="https://x.com/yamzeight/status/2131412372879528181">Watch the demo</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
+  <a href="https://x.com/yamzeight/status/2131412372879528181"><img src="https://img.shields.io/badge/Watch_the_demo-on_X-000000?style=flat-square&logo=x&logoColor=white" alt="Watch the demo on X"></a>
+  <a href="https://github.com/yamz8/omarchy-godaddy/releases/latest"><img src="https://img.shields.io/github/v/release/yamz8/omarchy-godaddy?style=flat-square&color=9ECE6A&label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1BDBDB?style=flat-square" alt="MIT licence"></a>
 </p>
 
 <p align="center">
-  <a href="https://x.com/yamzeight/status/2131412372879528181">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/post-dark.webp">
-      <img src="assets/post-light.webp" width="440" alt="The demo post on X: Made a GoDaddy plugin for Omarchy. Search, filter and track your domains from the bar.">
-    </picture>
-  </a>
+  <a href="https://x.com/yamzeight/status/2131412372879528181"><img src="assets/demo.webp" width="760" alt="Watch the demo on X: the GoDaddy panel open on the Omarchy desktop, showing wecanplugeverything.com available at $9.19"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#keys">Keys</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 ## About
