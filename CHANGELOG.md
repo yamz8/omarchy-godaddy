@@ -6,6 +6,11 @@
   name can be copied with one click without opening it.
   The icon turns into a check once the name is copied, in place of the
   "Copied" line above the list.
+- The README installs `gddy` from a pinned release, checked against its
+  SHA-256 before anything is unpacked, in place of piping GoDaddy's latest
+  install script to a shell.
+- The helper caps gddy's error output at 64 KiB as it is captured, not only
+  when it is read back, so a runaway stream never grows on disk.
 
 ## 0.2.1 - 2026-12-11
 

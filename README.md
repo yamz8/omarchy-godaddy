@@ -127,15 +127,24 @@ omarchy-shell yamz8.godaddy filters
 ## Requirements
 
 - **Omarchy 4** (Quattro shell).
-- **The GoDaddy CLI, `gddy`.** Not in the Arch repos or the AUR yet, so
-  install it the way GoDaddy documents. The script checks a SHA-256 and puts
-  one binary in `~/.local/bin`:
+- **The GoDaddy CLI, `gddy`.** Not in the Arch repos or the AUR yet. Download
+  a pinned release from [GoDaddy's releases](https://github.com/godaddy/cli/releases),
+  check it against the SHA-256 below before unpacking anything, and put its
+  one binary in `~/.local/bin`. For v0.3.5 on x86_64 Linux:
 
   ```bash
-  curl -fsSL https://github.com/godaddy/cli/releases/latest/download/install.sh | bash
+  cd "$(mktemp -d)"
+  curl -fsSLO https://github.com/godaddy/cli/releases/download/v0.3.5/gddy-x86_64-unknown-linux-gnu.tar.gz
+  echo "bf0115baa1ebd919f4a666a974dce9446a19a6278877d27328aa300829ab6aea  gddy-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c
+  tar -xzf gddy-x86_64-unknown-linux-gnu.tar.gz gddy
+  install -Dm755 gddy ~/.local/bin/gddy
   ```
 
-  Re-run the same command to update it. GoDaddy describes `gddy` as alpha.
+  If `sha256sum -c` does not print `OK`, stop. On ARM, use
+  `gddy-aarch64-unknown-linux-gnu.tar.gz` with
+  `7eb087c879999afdec6d7ce9017baa6ddd8e4ff80b84c79a73f382ac25e96fa3`. To
+  update, take a newer release's tarball and the SHA-256 GitHub lists beside
+  it on the release page. GoDaddy describes `gddy` as alpha.
 - **A GoDaddy account signed in to `gddy`.** Click *Sign in* in the panel, or
   run `gddy auth login`. Either way GoDaddy's consent page opens in your
   browser. A personal access token works too (`gddy pat add`, or

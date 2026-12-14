@@ -22,6 +22,8 @@ case "$1 $2" in
 *)
   # Real gddy reports failures on stderr; the test picks the stream.
   if [[ -e $FAKE_DIR/to_stderr ]]; then cat "$FAKE_DIR/answer" >&2; else cat "$FAKE_DIR/answer"; fi
+  # How much of stderr the helper kept on disk, once this call has written it.
+  [[ -e $FAKE_DIR/measure ]] && stat -c %s "$TMPDIR"/*/err >"$FAKE_DIR/err_size" 2>/dev/null
   exit "$(cat "$FAKE_DIR/exit" 2>/dev/null || echo 0)"
   ;;
 esac
@@ -50,7 +52,7 @@ check() {
 reset() {
   : >"$work/calls"
   : >"$work/xdg"
-  rm -f "$work/opened" "$work/exit" "$work/to_stderr"
+  rm -f "$work/opened" "$work/exit" "$work/to_stderr" "$work/measure" "$work/err_size"
   echo "$1" >"$work/status"
   echo "$no_pats" >"$work/pats"
   echo '{"data":[]}' >"$work/answer"
@@ -169,6 +171,15 @@ check "suggest refuses more than 20 endings" "$?:$(jq -r .error.code <<<"$out")"
 reset "$signed_in"
 head -c 5000000 /dev/zero | tr '\0' 'x' >"$work/answer"
 check "output is capped at 4 MiB" "$(run domains | wc -c)" 4194304
+
+reset "$signed_in"
+head -c 5000000 /dev/zero | tr '\0' 'x' >"$work/answer"
+echo 4 >"$work/exit"
+touch "$work/to_stderr" "$work/measure"
+mkdir -p "$work/tmp"
+TMPDIR=$work/tmp run dns example.com >/dev/null 2>&1
+check "stderr is capped at 64 KiB as it is captured" "$(cat "$work/err_size" 2>/dev/null)" 65536
+check "the capture leaves nothing behind" "$(ls -A "$work/tmp")" ""
 
 reset "$signed_in"
 out=$(run delete example.com)
