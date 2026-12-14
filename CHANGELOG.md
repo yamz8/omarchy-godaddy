@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Every row in MY DOMAINS has a copy button, so a domain
+  name can be copied with one click without opening it.
+  The icon turns into a check once the name is copied, in place of the
+  "Copied" line above the list.
+
 ## 0.2.1 - 2026-12-11
 
 - SEARCH keeps its final shape while GoDaddy answers: the card shows the

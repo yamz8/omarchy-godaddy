@@ -57,8 +57,8 @@ auto-renew too*. Hovering the mark names the next renewal either way.
 
 **MY DOMAINS.** Every domain in the account, soonest to expire first, with
 its expiry date and the days left, flagging any that renew manually or have
-DNS hosted elsewhere. Type to filter. Ctrl+Enter (or right-click) copies a
-name.
+DNS hosted elsewhere. Type to filter. The copy button at the end of a row
+copies its name, as do Ctrl+Enter and right-click.
 
 **A domain.** Click a domain, or press Enter, to open it: renewal, nameservers
 and status, then its DNS records (A, AAAA, CNAME, MX, TXT, SRV, CAA, NS, SOA).

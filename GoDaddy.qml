@@ -47,6 +47,8 @@ Panel {
   readonly property string glyphSettings: "\u{F0493}"
   readonly property string glyphClose: "\u{F0156}"
   readonly property string glyphFilter: "\u{F1542}"
+  readonly property string glyphCopy: "\u{F018F}"
+  readonly property string glyphCopied: "\u{F012C}"
   readonly property string glyphAvailable: "\u{F05E1}"
   readonly property string glyphTaken: "\u{F015A}"
 
@@ -208,6 +210,9 @@ Panel {
 
   // A short confirmation after a copy, shown in place of a subtitle.
   property string flash: ""
+  // The value copied last, while its confirmation shows: the domain row
+  // that copied it turns its copy icon into a check.
+  property string copiedValue: ""
 
   // An action button pads its glyph on every side; these measure how far the
   // ink sits inside the button, so edge buttons can be pulled out by that much
@@ -704,6 +709,7 @@ Panel {
       return;
     Quickshell.execDetached(["wl-copy", "--", value]);
     root.flash = strings.t("copied").arg(value);
+    root.copiedValue = value;
     flashTimer.restart();
   }
 
@@ -931,7 +937,10 @@ Panel {
   Timer {
     id: flashTimer
     interval: 2200
-    onTriggered: root.flash = ""
+    onTriggered: {
+      root.flash = "";
+      root.copiedValue = "";
+    }
   }
 
   IpcHandler {
@@ -1366,9 +1375,9 @@ Panel {
       Text {
         width: parent.width
         visible: root.page === "list" && root.tab === "mine" && text !== ""
-        text: root.flash !== "" ? root.flash : !root.blocked && root.domainsErrorCode !== "" ? root.errorText(root.domainsErrorCode, root.domainsErrorMessage) : ""
+        text: !root.blocked && root.domainsErrorCode !== "" ? root.errorText(root.domainsErrorCode, root.domainsErrorMessage) : ""
         textFormat: Text.PlainText
-        color: root.flash !== "" ? root.dim : root.urgent
+        color: root.urgent
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
         elide: Text.ElideRight
@@ -2128,6 +2137,30 @@ Panel {
               }
             }
 
+            // Copy the name without opening the domain. Dim at rest, full on
+            // the row under the cursor.
+            Button {
+              id: copyButton
+
+              Layout.alignment: Qt.AlignVCenter
+              readonly property bool copied: root.copiedValue === row.modelData.domain
+
+              opacity: copied || row.hasCursor || copyButton.hot ? 1 : 0.55
+              iconText: copied ? root.glyphCopied : root.glyphCopy
+              iconSize: Style.font.body
+              tooltipText: strings.t("button.copyDomain")
+              foreground: copied ? root.accent : root.dim
+              accent: root.accent
+              fontFamily: root.fontFamily
+              horizontalPadding: Style.space(4)
+              verticalPadding: Style.space(2)
+              onHovered: function (isHovered) {
+                if (isHovered)
+                  root.selectedIndex = row.index;
+              }
+              onClicked: root.copy(row.modelData.domain)
+            }
+
             Text {
               text: root.daysShort(row.modelData.daysLeft)
               textFormat: Text.PlainText
@@ -2135,7 +2168,19 @@ Panel {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               font.bold: row.attention
+              horizontalAlignment: Text.AlignRight
+              // As wide as "999d", so the copy buttons line up down the list.
+              Layout.minimumWidth: daysWidth.width
               Layout.alignment: Qt.AlignVCenter
+
+              TextMetrics {
+                id: daysWidth
+
+                text: "999d"
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
             }
           }
         }
